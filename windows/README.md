@@ -76,6 +76,11 @@ Login, Re-run Setup, Check for Updates and Quit.
 - **Context capture** sends the active app name, window title, selected text and an active-window
   screenshot to your context model. FreeFlow's own windows are skipped. Turn this off in Settings ›
   Context to send only audio and transcript text.
+  - The screenshot is taken from the screen pixels in the active window's area. Anything shown on
+    top of that window at that moment, such as a popup or a notification, can appear in it.
+  - If the active window can't be captured, FreeFlow captures the whole desktop instead. This is on
+    by default, as on macOS. Turn off *Fall back to a full-desktop screenshot* in Settings ›
+    Context if you never want the full desktop sent.
 - **Keyboard hook:** FreeFlow uses a standard low-level keyboard hook to see shortcuts. It never
   records keystrokes. It only ever blocks a non-modifier key that is one of your shortcuts, and
   Ctrl/Alt/Shift/Win always pass through.

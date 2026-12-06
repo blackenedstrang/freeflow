@@ -63,9 +63,8 @@ jobs:
       - name: Publish win-arm64
         run: dotnet publish windows/src/FreeFlow.Windows -c Release -r win-arm64 -o out/win-arm64
 
-      # GitHub-owned action referenced by major tag; pin it to a commit SHA like the other workflows.
       - name: Upload win-x64 build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FreeFlow-windows-x64
           path: out/win-x64/FreeFlow.exe
@@ -73,7 +72,7 @@ jobs:
           retention-days: 14
 
       - name: Upload win-arm64 build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FreeFlow-windows-arm64
           path: out/win-arm64/FreeFlow.exe
@@ -91,7 +90,7 @@ jobs:
 
       - name: Upload end-to-end screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FreeFlow-windows-e2e-screenshots
           path: e2e-artifacts/

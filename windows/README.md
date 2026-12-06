@@ -104,6 +104,12 @@ dotnet run --project tests/FreeFlow.Core.Tests     # dependency-free test runner
   capture, clipboard, SendInput, UI Automation, screen capture, overlay, tray and settings UI.
 - `tests/FreeFlow.Core.Tests`: tests ported from `../Tests`. They use synthetic fixtures and a
   fake provider transport, and never call live providers.
+- `tests/FreeFlow.E2E`: end-to-end test that CI runs on a real Windows desktop. It starts the
+  published exe against a local fake provider with synthetic audio, dictates into Notepad with
+  simulated key presses, and checks the paste, clipboard restore, Esc cancel, single instance and
+  encrypted storage. It uses a test mode that is active only when `FREEFLOW_E2E=1` is set. In that
+  mode, `FREEFLOW_DATA_DIR` replaces `%APPDATA%\FreeFlow` and `FREEFLOW_TEST_AUDIO` (a WAV file)
+  replaces the microphone.
 - No NuGet dependencies.
 
 ### Manual test checklist (required on a real Windows PC)

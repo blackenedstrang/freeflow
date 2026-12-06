@@ -28,7 +28,7 @@ internal sealed class AppController : IDisposable
     private readonly PipelineHistoryStore _history;
     private readonly LlmCooldownManager _cooldowns;
     private readonly HotkeyManager _hotkeys;
-    private readonly AudioRecorder _recorder = new();
+    private readonly AudioRecorder _recorder;
     private readonly ClipboardService _clipboard = new();
     private readonly SoundService _sounds = new();
     private readonly SystemAudioMuter _muter = new();
@@ -80,8 +80,10 @@ internal sealed class AppController : IDisposable
 
     private string _status = "Ready";
 
-    public AppController(SettingsStore store)
+    /// <param name="testInputPcm">End-to-end test mode only: audio to use instead of the microphone.</param>
+    public AppController(SettingsStore store, byte[]? testInputPcm = null)
     {
+        _recorder = new AudioRecorder { TestInputPcm = testInputPcm };
         _store = store;
         _settings = store.LoadSettings();
         _apiKey = store.GetSecret(SecretKeys.ApiKey);

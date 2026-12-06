@@ -44,6 +44,12 @@ internal sealed class AudioRecorder : IDisposable
     /// <summary>Raised on the capture thread with raw 16 kHz PCM16 chunks (for realtime streaming).</summary>
     public event Action<byte[]>? SamplesAvailable;
 
+    /// <summary>
+    /// End-to-end test mode only: when set, this PCM (16 kHz mono PCM16) is played back in real time
+    /// instead of opening a microphone. Never set in normal use.
+    /// </summary>
+    public byte[]? TestInputPcm { get; init; }
+
     public bool IsRecording
     {
         get { lock (_lock) return _thread is not null; }
@@ -101,7 +107,7 @@ internal sealed class AudioRecorder : IDisposable
             _finished = new TaskCompletionSource<RecordingResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
             _event = new AutoResetEvent(false);
             var deviceIndex = ResolveDeviceIndex(deviceId);
-            _thread = new Thread(() => CaptureLoop(deviceIndex)) { IsBackground = true, Name = "FreeFlow audio capture", Priority = ThreadPriority.Highest };
+            _thread = new Thread(() => { if (TestInputPcm is { } pcm) TestCaptureLoop(pcm); else CaptureLoop(deviceIndex); }) { IsBackground = true, Name = "FreeFlow audio capture", Priority = ThreadPriority.Highest };
             _thread.Start();
             opened = _opened.Task;
         }
@@ -223,24 +229,52 @@ internal sealed class AudioRecorder : IDisposable
                 if (buffers[i] != IntPtr.Zero) Marshal.FreeHGlobal(buffers[i]);
             }
 
-            RecordingResult? recording = null;
-            if (opened && !_discard && _captured.Length > 0)
-            {
-                recording = new RecordingResult(_captured.ToArray(), TimeSpan.FromSeconds(_captured.Length / (2.0 * SampleRate)), !_anyNonZeroSample);
-            }
-
-            TaskCompletionSource<RecordingResult?>? finished;
-            lock (_lock)
-            {
-                finished = _finished;
-                _thread = null;
-                _event?.Dispose();
-                _event = null;
-                _captured = new MemoryStream();
-            }
-
-            finished?.TrySetResult(recording);
+            CompleteCapture(opened);
         }
+    }
+
+    /// <summary>Publishes the captured audio and releases per-recording state (capture thread only).</summary>
+    private void CompleteCapture(bool opened)
+    {
+        RecordingResult? recording = null;
+        if (opened && !_discard && _captured.Length > 0)
+        {
+            recording = new RecordingResult(_captured.ToArray(), TimeSpan.FromSeconds(_captured.Length / (2.0 * SampleRate)), !_anyNonZeroSample);
+        }
+
+        TaskCompletionSource<RecordingResult?>? finished;
+        lock (_lock)
+        {
+            finished = _finished;
+            _thread = null;
+            _event?.Dispose();
+            _event = null;
+            _captured = new MemoryStream();
+        }
+
+        finished?.TrySetResult(recording);
+    }
+
+    /// <summary>Test mode: feeds <see cref="TestInputPcm"/> in 50 ms chunks, then silence, until stopped.</summary>
+    private void TestCaptureLoop(byte[] pcm)
+    {
+        _opened!.TrySetResult(true);
+        var offset = 0;
+        while (!_stopRequested)
+        {
+            _event!.WaitOne(BufferMilliseconds);
+            if (_stopRequested || _discard) break;
+            var chunk = new byte[BytesPerBuffer];
+            var count = Math.Clamp(pcm.Length - offset, 0, BytesPerBuffer);
+            Array.Copy(pcm, offset, chunk, 0, count);
+            offset += count;
+            _captured.Write(chunk, 0, chunk.Length);
+            if (!_anyNonZeroSample && chunk.Any(b => b != 0)) _anyNonZeroSample = true;
+            LevelAvailable?.Invoke(WavEncoder.Rms(chunk));
+            SamplesAvailable?.Invoke(chunk);
+        }
+
+        CompleteCapture(opened: true);
     }
 
     private void DrainBuffers(IntPtr handle, IntPtr[] headers, bool requeue)

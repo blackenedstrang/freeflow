@@ -176,3 +176,37 @@ public static class AudioDeviceIds
         return -1;
     }
 }
+
+/// <summary>Reads the PCM samples of a simple RIFF/WAVE file.</summary>
+public static class WavDecoder
+{
+    /// <summary>Returns the data chunk of a mono 16-bit PCM WAV at <paramref name="sampleRate"/>, or null for anything else.</summary>
+    public static byte[]? ReadPcm16Mono(byte[] wav, int sampleRate)
+    {
+        if (wav.Length < 12 || System.Text.Encoding.ASCII.GetString(wav, 0, 4) != "RIFF" || System.Text.Encoding.ASCII.GetString(wav, 8, 4) != "WAVE") return null;
+        var formatOk = false;
+        var offset = 12;
+        while (offset + 8 <= wav.Length)
+        {
+            var id = System.Text.Encoding.ASCII.GetString(wav, offset, 4);
+            var size = BitConverter.ToInt32(wav, offset + 4);
+            var body = offset + 8;
+            if (size < 0 || body + (long)size > wav.Length) return null;
+            if (id == "fmt " && size >= 16)
+            {
+                formatOk = BitConverter.ToInt16(wav, body) == 1
+                    && BitConverter.ToInt16(wav, body + 2) == 1
+                    && BitConverter.ToInt32(wav, body + 4) == sampleRate
+                    && BitConverter.ToInt16(wav, body + 14) == 16;
+            }
+            else if (id == "data")
+            {
+                return formatOk ? wav.AsSpan(body, size).ToArray() : null;
+            }
+
+            offset = body + size + (size & 1);
+        }
+
+        return null;
+    }
+}

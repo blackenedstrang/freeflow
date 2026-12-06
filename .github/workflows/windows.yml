@@ -79,3 +79,21 @@ jobs:
           path: out/win-arm64/FreeFlow.exe
           if-no-files-found: error
           retention-days: 14
+
+      # End-to-end: runs the published exe on the runner's desktop against a local fake provider
+      # with synthetic audio (FREEFLOW_E2E test mode). No network calls, no real user data.
+      - name: Build end-to-end driver
+        run: dotnet build windows/tests/FreeFlow.E2E -c Release -o out/e2e
+
+      - name: Run end-to-end test
+        timeout-minutes: 10
+        run: out/e2e/FreeFlow.E2E.exe out/win-x64/FreeFlow.exe e2e-artifacts
+
+      - name: Upload end-to-end screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeFlow-windows-e2e-screenshots
+          path: e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

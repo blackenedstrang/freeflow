@@ -162,6 +162,15 @@ internal static class TextTests
         T.Equal(AudioDeviceIds.IndexOf(names, "Unplugged mic"), -1);
     }
 
+    public static void TestWavDecoderRoundTripsAndRejectsOtherFormats()
+    {
+        var pcm = new byte[] { 1, 0, 2, 0, 0xFF, 0x7F };
+        T.SequenceEqual(WavDecoder.ReadPcm16Mono(WavEncoder.Encode(pcm, 16000), 16000)!, pcm);
+        T.Equal(WavDecoder.ReadPcm16Mono(WavEncoder.Encode(pcm, 24000), 16000), null);
+        T.Equal(WavDecoder.ReadPcm16Mono(WavEncoder.Encode(pcm, 16000, channels: 2), 16000), null);
+        T.Equal(WavDecoder.ReadPcm16Mono(Encoding.ASCII.GetBytes("not a wav file at all"), 16000), null);
+    }
+
     public static void TestModelConfiguration()
     {
         T.Equal(ModelConfiguration.StripThinkTags("<think>synthetic reasoning</think>Answer."), "Answer.");

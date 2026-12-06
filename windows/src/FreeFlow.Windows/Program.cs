@@ -24,7 +24,7 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => ReportUnexpected(e.Exception);
 
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreeFlow");
+        var directory = TestMode.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreeFlow");
         SettingsStore store;
         try
         {
@@ -41,7 +41,7 @@ internal static class Program
         _ = bootstrap.Handle;
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
 
-        using var controller = new AppController(store);
+        using var controller = new AppController(store, TestMode.LoadAudioPcm());
         try
         {
             controller.Start();

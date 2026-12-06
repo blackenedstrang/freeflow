@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FreeFlow.Core/FreeFlow.Core.csproj" />
+    <Project Path="src/FreeFlow.Windows/FreeFlow.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FreeFlow.Core.Tests/FreeFlow.Core.Tests.csproj" />
+  </Folder>
+</Solution>

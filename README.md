@@ -33,6 +33,10 @@ FreeFlow is a free Mac dictation app inspired by [Wispr Flow](https://wisprflow.
 2. Get a free Groq API key from [groq.com](https://groq.com/)
 3. Hold `Fn` to talk, or tap `Command-Fn` to start and stop dictation, and have whatever you say pasted into the current text field
 
+### Windows
+
+A native Windows 10/11 port (.NET 10) lives in [`windows/`](windows/README.md). Hold `Right Ctrl` to talk, or tap `Right Ctrl + Shift` to start and stop.
+
 ## Features
 
 - **Custom shortcuts:** Customize both hold-to-talk and toggle dictation shortcuts. If your toggle shortcut extends your hold shortcut, you can start in hold mode and press the extra modifier keys to latch into tap mode without stopping the recording. You can also turn on double-tapping the hold shortcut to lock recording, then press it again to stop. Each shortcut can inherit the global Preserve exact wording setting or override it with exact wording or cleanup. The choice is fixed when recording starts; Output Language and Edit Mode retain their existing behavior.

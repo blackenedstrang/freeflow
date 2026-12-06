@@ -19,6 +19,10 @@ that architecture unless the user explicitly approves a migration.
 - `Sources/SettingsView.swift`, `Sources/SetupView.swift`, and other SwiftUI
   files: user interface.
 - `Tests/`: dependency-free executable tests.
+- `windows/`: Windows 10/11 port (.NET 10 WinForms, `FreeFlow.slnx`). Core logic in
+  `windows/src/FreeFlow.Core`, Win32 layer in `windows/src/FreeFlow.Windows`, tests in
+  `windows/tests/FreeFlow.Core.Tests` (`dotnet run --project windows/tests/FreeFlow.Core.Tests`).
+- `.github/workflows/windows.yml`: Windows build, tests, and unsigned exe artifacts.
 - `.github/workflows/check.yml`: pull-request verification.
 - `.github/workflows/release.yml`: semver-tagged production release.
 - `.github/workflows/dev-release.yml`: signed development release from `main`.

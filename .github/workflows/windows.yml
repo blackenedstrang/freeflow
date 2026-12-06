@@ -1,0 +1,98 @@
+name: Windows
+
+# Builds and tests the Windows port (windows/). Read-only: no secrets, no signing, no releases.
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  build:
+    name: Test and package
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Official Microsoft install script instead of a third-party action.
+      - name: Install .NET 10 SDK
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "dotnet"
+          $script = Join-Path $env:RUNNER_TEMP "dotnet-install.ps1"
+          Invoke-WebRequest -Uri "https://dot.net/v1/dotnet-install.ps1" -OutFile $script
+          & $script -Channel 10.0 -InstallDir $installDir
+          $installDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "DOTNET_ROOT=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Show SDK
+        run: dotnet --version
+
+      - name: Run tests
+        run: dotnet run --project windows/tests/FreeFlow.Core.Tests -c Release
+
+      - name: Publish win-x64
+        run: dotnet publish windows/src/FreeFlow.Windows -c Release -r win-x64 -o out/win-x64
+
+      - name: Publish win-arm64
+        run: dotnet publish windows/src/FreeFlow.Windows -c Release -r win-arm64 -o out/win-arm64
+
+      - name: Upload win-x64 build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: FreeFlow-windows-x64
+          path: out/win-x64/FreeFlow.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload win-arm64 build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: FreeFlow-windows-arm64
+          path: out/win-arm64/FreeFlow.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      # End-to-end: runs the published exe on the runner's desktop against a local fake provider
+      # with synthetic audio (FREEFLOW_E2E test mode). No network calls, no real user data.
+      - name: Build end-to-end driver
+        run: dotnet build windows/tests/FreeFlow.E2E -c Release -o out/e2e
+
+      - name: Run end-to-end test
+        timeout-minutes: 10
+        run: out/e2e/FreeFlow.E2E.exe out/win-x64/FreeFlow.exe e2e-artifacts
+
+      - name: Upload end-to-end screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: FreeFlow-windows-e2e-screenshots
+          path: e2e-artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

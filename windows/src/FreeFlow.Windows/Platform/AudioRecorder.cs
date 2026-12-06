@@ -51,14 +51,20 @@ internal sealed class AudioRecorder : IDisposable
 
     public static IReadOnlyList<AudioDevice> ListDevices()
     {
-        var devices = new List<AudioDevice>();
+        return AudioDeviceIds.Assign(DeviceNames().Select(d => d.Name).ToList())
+            .Select(d => new AudioDevice(d.Id, d.DisplayName))
+            .ToList();
+    }
+
+    private static List<(int Index, string Name)> DeviceNames()
+    {
+        var devices = new List<(int, string)>();
         var count = waveInGetNumDevs();
         for (var i = 0; i < count; i++)
         {
             if (waveInGetDevCaps(i, out var caps, Marshal.SizeOf<WAVEINCAPS>()) == MMSYSERR_NOERROR)
             {
-                var name = caps.szPname?.Trim() ?? $"Microphone {i + 1}";
-                devices.Add(new AudioDevice(name, name));
+                devices.Add((i, caps.szPname?.Trim() is { Length: > 0 } name ? name : $"Microphone {i + 1}"));
             }
         }
 
@@ -135,16 +141,9 @@ internal sealed class AudioRecorder : IDisposable
     private static IntPtr ResolveDeviceIndex(string deviceId)
     {
         if (string.IsNullOrWhiteSpace(deviceId)) return WAVE_MAPPER;
-        var count = waveInGetNumDevs();
-        for (var i = 0; i < count; i++)
-        {
-            if (waveInGetDevCaps(i, out var caps, Marshal.SizeOf<WAVEINCAPS>()) == MMSYSERR_NOERROR
-                && string.Equals(caps.szPname?.Trim(), deviceId, StringComparison.Ordinal))
-            {
-                return i;
-            }
-        }
-
+        var devices = DeviceNames();
+        var position = AudioDeviceIds.IndexOf(devices.Select(d => d.Name).ToList(), deviceId);
+        if (position >= 0) return devices[position].Index;
         return WAVE_MAPPER; // Selected device is gone: fall back to the system default.
     }
 

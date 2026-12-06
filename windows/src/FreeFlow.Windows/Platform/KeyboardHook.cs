@@ -112,6 +112,9 @@ internal sealed class KeyboardHook : IDisposable
                             bool repeat;
                             lock (_pressed)
                             {
+                                // A key-up can be missed (elevated window, secure desktop). The async state
+                                // still reflects the previous event here, so "up" means this is a fresh press.
+                                if (isDown && _pressed.Contains(vk) && (GetAsyncKeyState(vk) & 0x8000) == 0) _pressed.Remove(vk);
                                 repeat = isDown && !_pressed.Add(vk);
                                 if (isUp) _pressed.Remove(vk);
                             }

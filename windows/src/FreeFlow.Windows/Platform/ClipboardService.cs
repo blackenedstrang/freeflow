@@ -7,12 +7,16 @@ namespace FreeFlow.Windows.Platform;
 /// <summary>Saved clipboard contents (every HGLOBAL-backed format).</summary>
 internal sealed class ClipboardSnapshot
 {
-    public ClipboardSnapshot(IReadOnlyList<(uint Format, byte[] Data)> entries)
+    public ClipboardSnapshot(IReadOnlyList<(uint Format, byte[] Data)> entries, bool isComplete)
     {
         Entries = entries;
+        IsComplete = isComplete;
     }
 
     public IReadOnlyList<(uint Format, byte[] Data)> Entries { get; }
+
+    /// <summary>False when a format could not be copied (too large or unreadable); restoring would lose data.</summary>
+    public bool IsComplete { get; }
 }
 
 internal sealed record PendingClipboardRestore(ClipboardSnapshot Snapshot, uint ExpectedSequenceNumber, string WrittenText);
@@ -48,16 +52,31 @@ internal sealed class ClipboardService : IDisposable
         {
             var entries = new List<(uint, byte[])>();
             long total = 0;
+            var complete = true;
             uint format = 0;
             while ((format = EnumClipboardFormats(format)) != 0)
             {
                 if (UnsupportedFormats.Contains(format) || format is >= 0x0300 and <= 0x03FF /*GDIOBJ range*/) continue;
                 var handle = GetClipboardData(format);
-                if (handle == IntPtr.Zero) continue;
+                if (handle == IntPtr.Zero)
+                {
+                    complete = false;
+                    continue;
+                }
+
                 var size = (long)(ulong)GlobalSize(handle);
-                if (size <= 0 || total + size > MaxSnapshotBytes) continue;
+                if (size <= 0 || total + size > MaxSnapshotBytes)
+                {
+                    complete = false;
+                    continue;
+                }
+
                 var pointer = GlobalLock(handle);
-                if (pointer == IntPtr.Zero) continue;
+                if (pointer == IntPtr.Zero)
+                {
+                    complete = false;
+                    continue;
+                }
                 try
                 {
                     var data = new byte[size];
@@ -71,7 +90,7 @@ internal sealed class ClipboardService : IDisposable
                 }
             }
 
-            return new ClipboardSnapshot(entries);
+            return new ClipboardSnapshot(entries, complete);
         }
         finally
         {

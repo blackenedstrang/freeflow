@@ -629,7 +629,7 @@ internal sealed class AppController : IDisposable
         _contextGeneration++;
     }
 
-    private async Task<DictationContext> ContextForTranscriptionAsync(Task<DictationContext?>? task, int generation)
+    private async Task<DictationContext> ContextForTranscriptionAsync(Task<DictationContext?>? task, int generation, ForegroundWindowInfo? window)
     {
         if (!_settings.ContextCaptureEnabled || generation != _contextGeneration) return DisabledContext();
         DictationContext? context = null;
@@ -639,22 +639,23 @@ internal sealed class AppController : IDisposable
             {
                 context = await task.ConfigureAwait(true);
             }
-            catch (OperationCanceledException)
+            catch (Exception)
             {
+                // Cancelled or failed capture: continue with text-only cleanup rather than losing the dictation.
                 context = null;
             }
         }
 
         if (!_settings.ContextCaptureEnabled || generation != _contextGeneration) return DisabledContext();
-        return context ?? FallbackContextAtStop();
+        return context ?? FallbackContextAtStop(window);
     }
 
     private static DictationContext DisabledContext() => DictationContext.Disabled();
 
-    private DictationContext FallbackContextAtStop() => new(
-        _startWindow?.AppName,
-        _startWindow?.ProcessName,
-        _startWindow?.WindowTitle,
+    private DictationContext FallbackContextAtStop(ForegroundWindowInfo? window) => new(
+        window?.AppName,
+        window?.ProcessName,
+        window?.WindowTitle,
         null,
         "Could not refresh app context at stop time; using text-only post-processing.",
         ResolvedContextPrompt(),
@@ -771,13 +772,13 @@ internal sealed class AppController : IDisposable
             intent = resolvedIntent;
             SetStatus("Transcribing...");
             var fileService = MakeTranscriptionService();
-            var raw = await ResolveRawTranscriptAsync(session.Realtime, fileService, wav, ct).ConfigureAwait(true);
+            var raw = await ResolveRawTranscriptAsync(session.Realtime, fileService, wav, TimeSpan.FromSeconds(AppSettings.EffectiveTimeout(_settings.TranscriptionTimeoutSeconds)), ct).ConfigureAwait(true);
             var parsed = TranscriptCommands.Parse(raw, _settings.PressEnterVoiceCommandEnabled);
             ct.ThrowIfCancellationRequested();
             var bootstrap = parsed.Transcript.Trim();
             if (bootstrap.Length != 0) LastTranscript = bootstrap;
 
-            var context = await ContextForTranscriptionAsync(session.ContextTask, session.ContextGeneration).ConfigureAwait(true);
+            var context = await ContextForTranscriptionAsync(session.ContextTask, session.ContextGeneration, session.Target).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
             var settings = _settings;
             var generation = session.ContextGeneration;
@@ -846,7 +847,7 @@ internal sealed class AppController : IDisposable
         {
             // Any failure must return the app to a usable state.
             if (!_isTranscribing || ct.IsCancellationRequested) return;
-            var context = await ContextForTranscriptionAsync(session.ContextTask, session.ContextGeneration).ConfigureAwait(true);
+            var context = await ContextForTranscriptionAsync(session.ContextTask, session.ContextGeneration, session.Target).ConfigureAwait(true);
             var message = TranscriptionErrorPresentation.Message(ex, NetworkInterface.GetIsNetworkAvailable());
             RecordHistory("", "", "", context, "Error: " + ex.Message, intent, audioFileName, "Error");
             _transcriptionCts = null;
@@ -874,14 +875,14 @@ internal sealed class AppController : IDisposable
         PlaySound(AlertSound.Error);
     }
 
-    private static async Task<string> ResolveRawTranscriptAsync(RealtimeTranscriptionService? realtime, TranscriptionService fileService, byte[] wav, CancellationToken ct)
+    private static async Task<string> ResolveRawTranscriptAsync(RealtimeTranscriptionService? realtime, TranscriptionService fileService, byte[] wav, TimeSpan realtimeTimeout, CancellationToken ct)
     {
         if (realtime is not null)
         {
             try
             {
                 ct.ThrowIfCancellationRequested();
-                return await realtime.CommitAndAwaitFinalAsync(ct).ConfigureAwait(true);
+                return await realtime.CommitAndAwaitFinalAsync(ct, realtimeTimeout).ConfigureAwait(true);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -998,14 +999,20 @@ internal sealed class AppController : IDisposable
             return;
         }
 
-        InputInjector.SendPaste();
+        if (!InputInjector.SendPaste())
+        {
+            // Leave the transcript on the clipboard (no restore) so the user can paste it by hand.
+            FinishStatus("Couldn't paste — text is on the clipboard");
+            return;
+        }
+
         if (session.UseOriginalField) FinishStatus("Pasted in original field");
         if (pressEnter)
         {
             await Task.Delay(PressEnterAfterPasteDelay).ConfigureAwait(true);
             if (session.InsertionGeneration == _insertionGeneration && (!session.UseOriginalField || WindowActivation.Foreground == session.Target?.Window))
             {
-                InputInjector.SendEnter();
+                if (!InputInjector.SendEnter()) FinishStatus("Couldn't press Enter");
             }
             else if (session.UseOriginalField)
             {
@@ -1036,15 +1043,25 @@ internal sealed class AppController : IDisposable
         await WaitForShortcutReleaseAsync().ConfigureAwait(true);
         var pending = WriteTranscriptToClipboard(text);
         if (pending is null && !_clipboardWriteSucceeded) return;
-        InputInjector.SendPaste();
+        if (!InputInjector.SendPaste())
+        {
+            FinishStatus("Couldn't paste — text is on the clipboard");
+            return;
+        }
+
         RestoreClipboardLater(pending);
     }
 
     private bool _clipboardWriteSucceeded;
 
+    // The most recent scheduled restore; a paste before it fires reuses its original snapshot.
+    private PendingClipboardRestore? _pendingRestore;
+
     private PendingClipboardRestore? WriteTranscriptToClipboard(string transcript)
     {
-        var snapshot = _settings.PreserveClipboard ? _clipboard.TakeSnapshot() : null;
+        var snapshot = !_settings.PreserveClipboard ? null : _pendingRestore?.Snapshot ?? _clipboard.TakeSnapshot();
+        // An incomplete snapshot would restore only part of the user's clipboard; keep the dictation instead.
+        if (snapshot is { IsComplete: false }) snapshot = null;
         var text = TranscriptCommands.TextForInsertion(transcript);
         _clipboardWriteSucceeded = _clipboard.WriteText(text, excludeFromHistory: !_settings.KeepDictationInClipboardHistory);
         if (!_clipboardWriteSucceeded || snapshot is null) return null;
@@ -1054,8 +1071,10 @@ internal sealed class AppController : IDisposable
     private void RestoreClipboardLater(PendingClipboardRestore? pending)
     {
         if (pending is null) return;
+        _pendingRestore = pending;
         _ = AfterDelay(ClipboardRestoreDelay, CancellationToken.None, () =>
         {
+            if (ReferenceEquals(_pendingRestore, pending)) _pendingRestore = null;
             // Restore when nothing changed, or when the clipboard still holds exactly our text
             // (so a deliberate copy by the user in the meantime is never clobbered).
             if (_clipboard.SequenceNumber == pending.ExpectedSequenceNumber || _clipboard.ReadText() == pending.WrittenText)

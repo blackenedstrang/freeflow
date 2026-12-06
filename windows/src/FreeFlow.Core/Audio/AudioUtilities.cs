@@ -144,3 +144,35 @@ public sealed class LiveAudioLevelNormalizer
 
     private static float Mix(float current, float target, float blend) => current + ((target - current) * blend);
 }
+
+/// <summary>
+/// Stable ids for capture devices whose (truncated) names can collide. The first device with a
+/// name keeps the plain name as its id (compatible with saved settings); later duplicates get "#2", "#3".
+/// </summary>
+public static class AudioDeviceIds
+{
+    public static IReadOnlyList<(string Id, string DisplayName)> Assign(IReadOnlyList<string> names)
+    {
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var result = new List<(string, string)>(names.Count);
+        foreach (var name in names)
+        {
+            var occurrence = seen[name] = seen.GetValueOrDefault(name) + 1;
+            result.Add(occurrence == 1 ? (name, name) : ($"{name}#{occurrence}", $"{name} ({occurrence})"));
+        }
+
+        return result;
+    }
+
+    /// <summary>Position of the device with this id in the current list, or -1 when it is not connected.</summary>
+    public static int IndexOf(IReadOnlyList<string> names, string id)
+    {
+        var ids = Assign(names);
+        for (var i = 0; i < ids.Count; i++)
+        {
+            if (string.Equals(ids[i].Id, id, StringComparison.Ordinal)) return i;
+        }
+
+        return -1;
+    }
+}

@@ -151,6 +151,17 @@ internal static class TextTests
         T.Expect(Math.Abs(resampled.Length - 4800) <= 4, $"16k→24k should produce ~4800 bytes, got {resampled.Length}");
     }
 
+    public static void TestDuplicateMicrophoneNamesGetDistinctIds()
+    {
+        string[] names = ["Microphone (USB Audio Device)", "Line In", "Microphone (USB Audio Device)"];
+        var ids = AudioDeviceIds.Assign(names);
+        T.SequenceEqual(ids.Select(i => i.Id), ["Microphone (USB Audio Device)", "Line In", "Microphone (USB Audio Device)#2"]);
+        T.Equal(ids[2].DisplayName, "Microphone (USB Audio Device) (2)");
+        T.Equal(AudioDeviceIds.IndexOf(names, "Microphone (USB Audio Device)#2"), 2);
+        T.Equal(AudioDeviceIds.IndexOf(names, "Microphone (USB Audio Device)"), 0);
+        T.Equal(AudioDeviceIds.IndexOf(names, "Unplugged mic"), -1);
+    }
+
     public static void TestModelConfiguration()
     {
         T.Equal(ModelConfiguration.StripThinkTags("<think>synthetic reasoning</think>Answer."), "Answer.");

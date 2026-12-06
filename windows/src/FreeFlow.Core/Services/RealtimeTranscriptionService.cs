@@ -65,7 +65,8 @@ public sealed class RealtimeTranscriptionService : IDisposable
         Enqueue(message);
     }
 
-    public async Task<string> CommitAndAwaitFinalAsync(CancellationToken cancellationToken)
+    /// <param name="timeout">How long to wait for the final transcript; on expiry a RealtimeTranscriptionException lets callers fall back.</param>
+    public async Task<string> CommitAndAwaitFinalAsync(CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         TaskCompletionSource<string> completion;
         lock (_lock)
@@ -92,7 +93,16 @@ public sealed class RealtimeTranscriptionService : IDisposable
         }
 
         await using var registration = cancellationToken.Register(Cancel).ConfigureAwait(false);
-        return await completion.Task.ConfigureAwait(false);
+        if (timeout is not { } limit || limit <= TimeSpan.Zero) return await completion.Task.ConfigureAwait(false);
+        try
+        {
+            return await completion.Task.WaitAsync(limit).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Cancel();
+            throw new RealtimeTranscriptionException("Realtime transcription timed out waiting for the final transcript");
+        }
     }
 
     public void Cancel()

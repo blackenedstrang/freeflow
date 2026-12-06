@@ -311,14 +311,17 @@ internal sealed class SettingsForm : Form
 
     private void Save()
     {
-        var s = _draft;
+        // Start from the live settings so changes made elsewhere while this window was open (tray
+        // microphone/vocabulary, Setup URLs) are kept; fields below come from this form.
+        var s = Clone(_controller.Settings);
         s.TranscriptionModel = _transcriptionModel.Text.Trim();
         s.PostProcessingModel = _postModel.Text.Trim();
         s.PostProcessingFallbackModel = _fallbackModel.Text.Trim();
         s.ContextModel = _contextModel.Text.Trim();
         s.TranscriptionLanguage = FormLayout.Selected(_language, "");
         s.OutputLanguage = _outputLanguage.Text.Trim();
-        s.SelectedMicrophoneId = FormLayout.Selected(_microphone, "");
+        var microphone = FormLayout.Selected(_microphone, "");
+        if (microphone != _draft.SelectedMicrophoneId) s.SelectedMicrophoneId = microphone;
         s.DictationAudioInterruptionEnabled = _muteAudio.Checked;
         s.PreserveExactWording = _preserveExact.Checked;
         s.PressEnterVoiceCommandEnabled = _pressEnter.Checked;
@@ -358,7 +361,8 @@ internal sealed class SettingsForm : Form
         var contextPrompt = Normalize(_contextPrompt.Text);
         if (contextPrompt != s.CustomContextPrompt) s.CustomContextPromptLastModified = DateTimeOffset.Now.ToString("O");
         s.CustomContextPrompt = contextPrompt;
-        s.CustomVocabulary = Normalize(_vocabulary.Text);
+        var vocabulary = Normalize(_vocabulary.Text);
+        if (vocabulary != Normalize(_draft.CustomVocabulary)) s.CustomVocabulary = vocabulary;
 
         var macros = new List<VoiceMacro>();
         foreach (DataGridViewRow row in _macros.Rows)

@@ -46,7 +46,7 @@ internal static class Program
         {
             controller.Start();
         }
-        catch (System.ComponentModel.Win32Exception ex)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             MessageBox.Show("FreeFlow could not install its keyboard shortcut handler: " + ex.Message, "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;

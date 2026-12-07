@@ -57,12 +57,28 @@ Login, Re-run Setup, Check for Updates and Quit.
 | Clipboard preserved and restored after pasting | ✅ Text, images, files and rich text (memory-backed formats up to 64 MB) |
 | Keep dictations out of clipboard managers | ✅ Excluded from Win+V history and cloud clipboard |
 | Realtime streaming transcription | ✅ Falls back to file transcription |
+| Backup providers when the main provider is rate limited | ✅ Windows first (see below). The macOS version is a follow-up |
 | Mute other audio while dictating | ✅ |
 | Recording overlay with level meter, Hold/Tap badge, timer, stop button | ✅ Never takes focus and is excluded from screenshots |
 | Run log with retry/delete/clear (last 20) | ✅ |
 | Microphone selection, sounds and volume, launch at login | ✅ |
 | Auto-updater | ⚠️ Intentionally not ported. "Check for Updates" opens the releases page |
 | Fn key presets | ➖ Software can't see Fn on Windows. Right Ctrl / Right Alt / F8 replace it |
+
+## Backup providers
+
+In **Settings › Backup Providers**, add one or more providers that FreeFlow uses when your main provider answers
+"rate limit / quota exceeded" (HTTP 429):
+
+- FreeFlow tries the entries in order and goes back to the main provider when its limit resets.
+- Transcription, cleanup and context each fail over on their own.
+- **Add ▾** has starting templates for Mistral, OpenAI, Together AI, DeepInfra and a local Speaches server. Check the model names on the provider's site.
+- When a backup is used, the overlay shows a short blue note, and the Run Log records which provider handled each step.
+- Other errors (wrong key, server errors) are not failed over. They would most likely fail the same way, and you should see them.
+- Each entry must be a **different service**. FreeFlow refuses a second entry for the main provider, or two entries for one provider. Using several accounts or keys of one provider to get around its rate limits breaks most providers' terms (Groq's Acceptable Use Policy forbids it), and keys in one organization share the same limit anyway.
+- Privacy: a backup receives the same data the main provider would have received: audio, transcript, and app context if context capture is on. Its own terms and data policy apply. Backup keys are encrypted with DPAPI like the main key.
+
+See [issue #2](https://github.com/blackenedstrang/freeflow/issues/2) for suggested providers.
 
 ## Privacy and security
 

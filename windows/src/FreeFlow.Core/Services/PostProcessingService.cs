@@ -41,10 +41,36 @@ public sealed class PostProcessingException : Exception
         new(PostProcessingErrorKind.SuspectedInstructionExecution, "Post-processing output looked like it answered the transcript instead of cleaning it");
 }
 
-public sealed record PostProcessingResult(string Transcript, string Prompt);
+/// <param name="RateLimited">True when every model at this provider was cooling down, so the text was returned unprocessed.</param>
+public sealed record PostProcessingResult(string Transcript, string Prompt, bool RateLimited = false);
+
+/// <summary>Cleanup, verbatim translation and Edit Mode at one provider (or a failover chain of providers).</summary>
+public interface IPostProcessor
+{
+    Task<PostProcessingResult> PostProcessAsync(
+        string transcript,
+        string contextSummary,
+        string customVocabulary,
+        string customSystemPrompt = "",
+        string outputLanguage = "",
+        string dictationLanguage = "",
+        Func<string>? contextSummaryProvider = null,
+        CancellationToken cancellationToken = default);
+
+    Task<PostProcessingResult> TranslateVerbatimAsync(string transcript, string targetLanguage, CancellationToken cancellationToken = default);
+
+    Task<PostProcessingResult> CommandTransformAsync(
+        string selectedText,
+        string voiceCommand,
+        string contextSummary,
+        string customVocabulary,
+        string outputLanguage = "",
+        Func<string>? contextSummaryProvider = null,
+        CancellationToken cancellationToken = default);
+}
 
 /// <summary>Transcript cleanup, edit mode and verbatim translation. Port of Sources/PostProcessingService.swift.</summary>
-public sealed class PostProcessingService
+public sealed class PostProcessingService : IPostProcessor
 {
     public const string DefaultModel = "openai/gpt-oss-20b";
     public const string DefaultFallbackModel = "qwen/qwen3.8-27b";
@@ -59,6 +85,7 @@ public sealed class PostProcessingService
     private readonly double _timeoutSeconds;
     private readonly LlmTransport _transport;
     private readonly LlmCooldownManager _cooldowns;
+    private readonly string _cooldownScope;
 
     public PostProcessingService(
         string apiKey,
@@ -68,11 +95,15 @@ public sealed class PostProcessingService
         string preferredFallbackModel = "",
         bool instructionExecutionGuardEnabled = true,
         double timeoutSeconds = 20,
-        LlmTransport? transport = null)
+        LlmTransport? transport = null,
+        string cooldownScope = "")
     {
         _apiKey = apiKey;
         _baseUrl = baseUrl;
         _cooldowns = cooldowns;
+        // Backup providers get their own scope so a model name shared with the primary
+        // (e.g. the same open model at two providers) does not inherit the primary's cooldown.
+        _cooldownScope = cooldownScope;
         _preferredModel = preferredModel.Trim();
         _preferredFallbackModel = preferredFallbackModel.Trim();
         _instructionExecutionGuardEnabled = instructionExecutionGuardEnabled;
@@ -153,8 +184,8 @@ public sealed class PostProcessingService
         var retryModel = ResolvedRetryModel(primary);
 
         // Circuit breaker: if BOTH models are cooling down, skip cleanup and return the raw transcript.
-        var available = _cooldowns.EffectivePrimary(primary, retryModel);
-        if (available is null) return new PostProcessingResult(transcript.Trim(), "");
+        var available = AvailableModel(primary, retryModel);
+        if (available is null) return new PostProcessingResult(transcript.Trim(), "", RateLimited: true);
         primary = available;
 
         try
@@ -200,8 +231,8 @@ public sealed class PostProcessingService
     {
         var primary = ResolvedPrimaryModel();
         var retryModel = ResolvedRetryModel(primary);
-        var available = _cooldowns.EffectivePrimary(primary, retryModel);
-        if (available is null) return new PostProcessingResult(selectedText, "");
+        var available = AvailableModel(primary, retryModel);
+        if (available is null) return new PostProcessingResult(selectedText, "", RateLimited: true);
         primary = available;
 
         try
@@ -213,6 +244,13 @@ public sealed class PostProcessingService
         {
             return await ProcessCommandTransformAsync(selectedText, voiceCommand, contextSummary, contextSummaryProvider, retryModel!, vocabulary, outputLanguage, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>The primary model when it isn't cooling down, else the retry model, else null.</summary>
+    private string? AvailableModel(string primary, string? retryModel)
+    {
+        if (!_cooldowns.IsInCooldown(_cooldownScope + primary)) return primary;
+        return retryModel is not null && !_cooldowns.IsInCooldown(_cooldownScope + retryModel) ? retryModel : null;
     }
 
     private string ResolvedPrimaryModel() => _preferredModel.Length == 0 ? DefaultModel : _preferredModel;
@@ -272,7 +310,7 @@ public sealed class PostProcessingService
             {
                 // Register the cooldown for whichever model hit the limit (primary or fallback).
                 var cooldown = LlmCooldownManager.RateLimitCooldown(response.Header);
-                _cooldowns.SetCooldown(model, cooldown.Seconds, cooldown.IsDaily);
+                _cooldowns.SetCooldown(_cooldownScope + model, cooldown.Seconds, cooldown.IsDaily);
                 throw PostProcessingException.RateLimited(model, cooldown.Seconds);
             }
 

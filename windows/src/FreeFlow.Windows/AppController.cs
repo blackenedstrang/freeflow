@@ -120,6 +120,9 @@ internal sealed class AppController : IDisposable
     public AppSettings Settings => _settings;
     public string ApiKey => _apiKey;
     public string TranscriptionApiKey => _transcriptionApiKey;
+
+    /// <summary>The stored API key of a backup provider ("" when none).</summary>
+    public string BackupProviderKey(Guid id) => _store.GetSecret(SecretKeys.BackupProviderKey(id));
     public bool HasApiKey => _apiKey.Length != 0;
     public bool IsRecording => _isRecording;
     public bool IsTranscribing => _isTranscribing;
@@ -152,11 +155,19 @@ internal sealed class AppController : IDisposable
 
     // MARK: Settings
 
-    public void ApplySettings(AppSettings settings, string apiKey, string transcriptionApiKey)
+    /// <param name="backupKeys">New API keys for backup providers, by provider id; omitted ids keep their stored key.</param>
+    public void ApplySettings(AppSettings settings, string apiKey, string transcriptionApiKey, IReadOnlyDictionary<Guid, string>? backupKeys = null)
     {
         settings.Normalize();
         if (!settings.ContextCaptureEnabled && _settings.ContextCaptureEnabled) InvalidateContext();
+        var removedBackups = _settings.BackupProviders.Select(b => b.Id).Except(settings.BackupProviders.Select(b => b.Id)).ToList();
         _settings = settings;
+        foreach (var id in removedBackups) _store.SetSecret(SecretKeys.BackupProviderKey(id), "");
+        foreach (var (id, key) in backupKeys ?? new Dictionary<Guid, string>())
+        {
+            if (settings.BackupProviders.Any(b => b.Id == id)) _store.SetSecret(SecretKeys.BackupProviderKey(id), key.Trim());
+        }
+
         _store.SaveSettings(settings);
         if (apiKey != _apiKey)
         {
@@ -605,15 +616,17 @@ internal sealed class AppController : IDisposable
         var window = _startWindow;
         var selection = _selectionTask;
         var settings = _settings;
-        var service = new ContextInferenceService(
-            _apiKey, settings.ApiBaseUrl, settings.CustomContextPrompt, settings.ContextModel, AppSettings.EffectiveTimeout(settings.ContextRequestTimeoutSeconds));
+        var providers = MakeContextProviders(settings);
+        var backupNote = new BackupNote();
+        _contextBackupNote = backupNote;
         _contextTask = Task.Run(async () =>
         {
             try
             {
                 if (window is null || ForegroundContext.IsOwnProcess(window)) return null;
                 var snapshot = await ForegroundContext.CollectAsync(window, selection, settings.ContextScreenshotMaxDimension, settings.DesktopScreenshotFallbackEnabled, cts.Token).ConfigureAwait(false);
-                var context = await service.InferAsync(snapshot, cts.Token).ConfigureAwait(false);
+                var (context, backupLabel) = await ContextFailover.InferAsync(providers, snapshot, cts.Token).ConfigureAwait(false);
+                backupNote.Label = backupLabel;
                 return generation == _contextGeneration && !cts.IsCancellationRequested ? context : null;
             }
             catch (OperationCanceledException)
@@ -622,6 +635,20 @@ internal sealed class AppController : IDisposable
             }
         }, cts.Token);
     }
+
+    /// <summary>Which backup (if any) answered a background request; written off the UI thread.</summary>
+    private sealed class BackupNote
+    {
+        private volatile string? _label;
+
+        public string? Label
+        {
+            get => _label;
+            set => _label = value;
+        }
+    }
+
+    private BackupNote? _contextBackupNote;
 
     private void InvalidateContext()
     {
@@ -690,6 +717,8 @@ internal sealed class AppController : IDisposable
         var contextGeneration = _contextGeneration;
         var contextTask = _contextTask;
         _contextTask = null;
+        var contextBackupNote = _contextBackupNote;
+        _contextBackupNote = null;
         _isRecording = false;
         _muter.RestoreIfNeeded();
         _isTranscribing = true;
@@ -704,7 +733,7 @@ internal sealed class AppController : IDisposable
         _transcriptionCts?.Cancel();
         _transcriptionCts = cts;
         var insertionGeneration = ++_insertionGeneration;
-        _ = TranscribeAsync(new StopSession(preserveExactWording, target, useOriginalField, intentTask, contextTask, contextGeneration, realtime, insertionGeneration), cts);
+        _ = TranscribeAsync(new StopSession(preserveExactWording, target, useOriginalField, intentTask, contextTask, contextGeneration, realtime, insertionGeneration, contextBackupNote), cts);
     }
 
     private sealed record StopSession(
@@ -715,7 +744,8 @@ internal sealed class AppController : IDisposable
         Task<DictationContext?>? ContextTask,
         int ContextGeneration,
         RealtimeTranscriptionService? Realtime,
-        int InsertionGeneration);
+        int InsertionGeneration,
+        BackupNote? ContextBackup);
 
     private async Task TranscribeAsync(StopSession session, CancellationTokenSource cts)
     {
@@ -773,8 +803,8 @@ internal sealed class AppController : IDisposable
 
             intent = resolvedIntent;
             SetStatus("Transcribing...");
-            var fileService = MakeTranscriptionService();
-            var raw = await ResolveRawTranscriptAsync(session.Realtime, fileService, wav, TimeSpan.FromSeconds(AppSettings.EffectiveTimeout(_settings.TranscriptionTimeoutSeconds)), ct).ConfigureAwait(true);
+            var transcriber = MakeTranscriber();
+            var (raw, transcriptionBackup) = await ResolveRawTranscriptAsync(session.Realtime, transcriber, wav, TimeSpan.FromSeconds(AppSettings.EffectiveTimeout(_settings.TranscriptionTimeoutSeconds)), ct).ConfigureAwait(true);
             var parsed = TranscriptCommands.Parse(raw, _settings.PressEnterVoiceCommandEnabled);
             ct.ThrowIfCancellationRequested();
             var bootstrap = parsed.Transcript.Trim();
@@ -784,7 +814,7 @@ internal sealed class AppController : IDisposable
             ct.ThrowIfCancellationRequested();
             var settings = _settings;
             var generation = session.ContextGeneration;
-            var postProcessing = MakePostProcessingService();
+            var postProcessing = MakePostProcessor();
             var result = await TranscriptProcessor.ProcessAsync(
                 parsed.Transcript,
                 intent,
@@ -805,7 +835,8 @@ internal sealed class AppController : IDisposable
             var publishedContext = contextValid ? context : DisabledContext();
             var prompt = contextValid ? result.Prompt : "";
             var finalTranscript = result.FinalTranscript.Trim();
-            var processingStatus = TranscriptProcessingOutcome.StatusMessage(result.Outcome, parsed);
+            var backupNote = BackupUsageNote(transcriptionBackup, contextValid ? session.ContextBackup?.Label : null, postProcessing.LastBackupLabel);
+            var processingStatus = TranscriptProcessingOutcome.StatusMessage(result.Outcome, parsed) + (backupNote is null ? "" : "; " + backupNote);
             RecordHistory(parsed.Transcript, finalTranscript, prompt, publishedContext, processingStatus, intent, audioFileName, "Done");
             _transcriptionCts = null;
             _transcribingAudioFile = null;
@@ -829,6 +860,10 @@ internal sealed class AppController : IDisposable
                 if (result.Outcome.IsRawFallback)
                 {
                     _overlay.ShowError(result.Outcome.StatusMessage(), TimeSpan.FromSeconds(2.5));
+                }
+                else if (backupNote is not null)
+                {
+                    _overlay.ShowNotice(backupNote, TimeSpan.FromSeconds(2.5));
                 }
                 else
                 {
@@ -877,14 +912,15 @@ internal sealed class AppController : IDisposable
         PlaySound(AlertSound.Error);
     }
 
-    private static async Task<string> ResolveRawTranscriptAsync(RealtimeTranscriptionService? realtime, TranscriptionService fileService, byte[] wav, TimeSpan realtimeTimeout, CancellationToken ct)
+    /// <returns>The transcript, and the backup provider's label when a backup produced it.</returns>
+    private static async Task<(string Text, string? BackupLabel)> ResolveRawTranscriptAsync(RealtimeTranscriptionService? realtime, FailoverTranscriber transcriber, byte[] wav, TimeSpan realtimeTimeout, CancellationToken ct)
     {
         if (realtime is not null)
         {
             try
             {
                 ct.ThrowIfCancellationRequested();
-                return await realtime.CommitAndAwaitFinalAsync(ct, realtimeTimeout).ConfigureAwait(true);
+                return (await realtime.CommitAndAwaitFinalAsync(ct, realtimeTimeout).ConfigureAwait(true), null);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -896,7 +932,18 @@ internal sealed class AppController : IDisposable
             }
         }
 
-        return await fileService.TranscribeAsync(wav, "recording.wav", ct).ConfigureAwait(true);
+        var (text, provider) = await transcriber.TranscribeAsync(wav, "recording.wav", ct).ConfigureAwait(true);
+        return (text, provider.IsBackup ? provider.Label : null);
+    }
+
+    /// <summary>"Used backup provider — transcription: X; cleanup: Y" or null when only the main provider was used.</summary>
+    private static string? BackupUsageNote(string? transcription, string? context, string? cleanup)
+    {
+        var parts = new List<string>();
+        if (transcription is not null) parts.Add("transcription: " + transcription);
+        if (cleanup is not null) parts.Add("cleanup: " + cleanup);
+        if (context is not null) parts.Add("context: " + context);
+        return parts.Count == 0 ? null : "Used backup provider — " + string.Join("; ", parts);
     }
 
     private string ResolvedTranscriptionBaseUrl => _settings.TranscriptionApiUrl.Trim().Length != 0 ? _settings.TranscriptionApiUrl.Trim() : _settings.ApiBaseUrl;
@@ -905,21 +952,72 @@ internal sealed class AppController : IDisposable
 
     private string? ResolvedTranscriptionLanguage => _settings.TranscriptionLanguage.Trim().Length == 0 ? null : _settings.TranscriptionLanguage.Trim();
 
-    private TranscriptionService MakeTranscriptionService() => new(
-        ResolvedTranscriptionApiKey,
-        ResolvedTranscriptionBaseUrl,
-        _settings.TranscriptionModel,
-        ResolvedTranscriptionLanguage,
-        AppSettings.EffectiveTimeout(_settings.TranscriptionTimeoutSeconds));
+    /// <summary>Enabled backups, in order, with their stored keys (entries without a key are skipped).</summary>
+    private IEnumerable<(BackupProvider Backup, string Key, string Label)> ActiveBackups(AppSettings settings) =>
+        settings.BackupProviders
+            .Select((backup, index) => (Backup: backup, Index: index))
+            .Where(x => x.Backup.Enabled)
+            .Select(x => (x.Backup, Key: BackupProviderKey(x.Backup.Id), Label: ProviderRoster.DisplayName(x.Backup, x.Index)))
+            .Where(x => x.Key.Length != 0);
 
-    private PostProcessingService MakePostProcessingService() => new(
-        _apiKey,
-        _settings.ApiBaseUrl,
-        _cooldowns,
-        _settings.PostProcessingModel,
-        _settings.PostProcessingFallbackModel,
-        _settings.InstructionExecutionGuardEnabled,
-        AppSettings.EffectiveTimeout(_settings.PostProcessingTimeoutSeconds));
+    /// <summary>Main transcription provider first, then backups that handle transcription.</summary>
+    private FailoverTranscriber MakeTranscriber()
+    {
+        var timeout = AppSettings.EffectiveTimeout(_settings.TranscriptionTimeoutSeconds);
+        var providers = new List<TranscriptionProvider>
+        {
+            new("main provider",
+                ProviderRoster.CooldownKey("transcription", ResolvedTranscriptionBaseUrl, _settings.TranscriptionModel),
+                new TranscriptionService(ResolvedTranscriptionApiKey, ResolvedTranscriptionBaseUrl, _settings.TranscriptionModel, ResolvedTranscriptionLanguage, timeout),
+                IsBackup: false),
+        };
+        foreach (var (backup, key, label) in ActiveBackups(_settings).Where(b => b.Backup.HandlesTranscription))
+        {
+            providers.Add(new TranscriptionProvider(
+                label,
+                ProviderRoster.CooldownKey("transcription", backup.TranscriptionBaseUrl, backup.TranscriptionModel),
+                new TranscriptionService(key, backup.TranscriptionBaseUrl, backup.TranscriptionModel, ResolvedTranscriptionLanguage, timeout),
+                IsBackup: true));
+        }
+
+        return new FailoverTranscriber(providers, _cooldowns);
+    }
+
+    /// <summary>Main cleanup provider (with its fallback model) first, then backups that handle chat.</summary>
+    private FailoverPostProcessor MakePostProcessor()
+    {
+        var timeout = AppSettings.EffectiveTimeout(_settings.PostProcessingTimeoutSeconds);
+        var providers = new List<(string, IPostProcessor)>
+        {
+            ("main provider", new PostProcessingService(
+                _apiKey, _settings.ApiBaseUrl, _cooldowns, _settings.PostProcessingModel, _settings.PostProcessingFallbackModel,
+                _settings.InstructionExecutionGuardEnabled, timeout)),
+        };
+        foreach (var (backup, key, label) in ActiveBackups(_settings).Where(b => b.Backup.HandlesChat))
+        {
+            providers.Add((label, new PostProcessingService(
+                key, backup.ChatBaseUrl, _cooldowns, backup.ChatModel, backup.ChatModel,
+                _settings.InstructionExecutionGuardEnabled, timeout, transport: null, cooldownScope: ProviderRoster.ChatCooldownScope(backup.ChatBaseUrl))));
+        }
+
+        return new FailoverPostProcessor(providers);
+    }
+
+    /// <summary>Main context provider first, then backups that handle chat.</summary>
+    private List<(string, ContextInferenceService)> MakeContextProviders(AppSettings settings)
+    {
+        var timeout = AppSettings.EffectiveTimeout(settings.ContextRequestTimeoutSeconds);
+        var providers = new List<(string, ContextInferenceService)>
+        {
+            ("main provider", new ContextInferenceService(_apiKey, settings.ApiBaseUrl, settings.CustomContextPrompt, settings.ContextModel, timeout)),
+        };
+        foreach (var (backup, key, label) in ActiveBackups(settings).Where(b => b.Backup.HandlesChat))
+        {
+            providers.Add((label, new ContextInferenceService(key, backup.ChatBaseUrl, settings.CustomContextPrompt, backup.ChatModel, timeout)));
+        }
+
+        return providers;
+    }
 
     private void RecordHistory(string raw, string final, string prompt, DictationContext context, string status, SessionIntent intent, string? audioFileName, string debugStatus)
     {
@@ -1138,11 +1236,12 @@ internal sealed class AppController : IDisposable
             PipelineHistoryItem updated;
             try
             {
-                var raw = await MakeTranscriptionService().TranscribeAsync(audio, "recording.wav", CancellationToken.None).ConfigureAwait(true);
+                var (raw, transcriptionProvider) = await MakeTranscriber().TranscribeAsync(audio, "recording.wav", CancellationToken.None).ConfigureAwait(true);
+                var postProcessor = MakePostProcessor();
                 var parsed = TranscriptCommands.Parse(raw, _settings.PressEnterVoiceCommandEnabled);
                 var intent = SessionIntent.FromPersisted(item.Intent, item.SelectedText);
                 var result = await TranscriptProcessor.ProcessAsync(
-                    parsed.Transcript, intent, restoredContext, MakePostProcessingService(), _settings.VoiceMacros, item.CustomVocabulary,
+                    parsed.Transcript, intent, restoredContext, postProcessor, _settings.VoiceMacros, item.CustomVocabulary,
                     _settings.CustomSystemPrompt, _settings.OutputLanguage, _settings.DictationLanguageName, _settings.PreserveExactWording,
                     null, CancellationToken.None).ConfigureAwait(true);
                 var final = result.FinalTranscript.Trim();
@@ -1151,7 +1250,8 @@ internal sealed class AppController : IDisposable
                     RawTranscript = parsed.Transcript,
                     PostProcessedTranscript = final,
                     PostProcessingPrompt = result.Prompt,
-                    PostProcessingStatus = TranscriptProcessingOutcome.StatusMessage(result.Outcome, parsed, isRetry: true),
+                    PostProcessingStatus = TranscriptProcessingOutcome.StatusMessage(result.Outcome, parsed, isRetry: true)
+                        + (BackupUsageNote(transcriptionProvider.IsBackup ? transcriptionProvider.Label : null, null, postProcessor.LastBackupLabel) is { } retryNote ? "; " + retryNote : ""),
                     DebugStatus = "Retried",
                 };
                 if (final.Length != 0)

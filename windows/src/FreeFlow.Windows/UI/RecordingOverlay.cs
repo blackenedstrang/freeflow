@@ -32,6 +32,7 @@ internal sealed class RecordingOverlay : Form
     private bool _showTimer;
     private DateTime _startedAt;
     private string _message = "";
+    private bool _isNotice;
     private int _tick;
     private Rectangle _stopButton;
 
@@ -115,6 +116,19 @@ internal sealed class RecordingOverlay : Form
     public void ShowTranscribing() => SetState(OverlayState.Transcribing);
 
     public void ShowError(string message, TimeSpan duration)
+    {
+        _isNotice = false;
+        ShowMessage(message, duration);
+    }
+
+    /// <summary>Informational message (blue dot), e.g. that a backup provider was used.</summary>
+    public void ShowNotice(string message, TimeSpan duration)
+    {
+        _isNotice = true;
+        ShowMessage(message, duration);
+    }
+
+    private void ShowMessage(string message, TimeSpan duration)
     {
         _message = message;
         SetState(OverlayState.Error);
@@ -232,8 +246,8 @@ internal sealed class RecordingOverlay : Form
                 break;
             case OverlayState.Error:
             {
-                using var red = new SolidBrush(Color.FromArgb(255, 95, 87));
-                g.FillEllipse(red, x, centerY - (5 * scale), 10 * scale, 10 * scale);
+                using var dotBrush = new SolidBrush(_isNotice ? Color.FromArgb(10, 132, 255) : Color.FromArgb(255, 95, 87));
+                g.FillEllipse(dotBrush, x, centerY - (5 * scale), 10 * scale, 10 * scale);
                 var rect = new RectangleF(x + (18 * scale), 6 * scale, Width - x - (32 * scale), Height - (12 * scale));
                 using var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisWord };
                 g.DrawString(_message, Font, text, rect, format);

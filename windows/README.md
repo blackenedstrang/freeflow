@@ -57,7 +57,7 @@ Login, Re-run Setup, Check for Updates and Quit.
 | Clipboard preserved and restored after pasting | ✅ Text, images, files and rich text (memory-backed formats up to 64 MB) |
 | Keep dictations out of clipboard managers | ✅ Excluded from Win+V history and cloud clipboard |
 | Realtime streaming transcription | ✅ Falls back to file transcription |
-| Backup providers when the main provider is rate limited | ✅ Windows first (see below). The macOS version is a follow-up |
+| Backup providers when the main provider is rate limited | ✅ Windows only for now (see below). Not in the macOS app |
 | Mute other audio while dictating | ✅ |
 | Recording overlay with level meter, Hold/Tap badge, timer, stop button | ✅ Never takes focus and is excluded from screenshots |
 | Run log with retry/delete/clear (last 20) | ✅ |

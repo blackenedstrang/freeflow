@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Text;
 using FreeFlow.Core;
 using FreeFlow.Core.History;
+using FreeFlow.Core.Services;
 using FreeFlow.Core.Settings;
 using FreeFlow.Core.Shortcuts;
 using FreeFlow.Windows.Platform;
@@ -11,7 +12,8 @@ namespace FreeFlow.Windows.UI;
 /// <summary>Settings window: general options, shortcuts and Edit Mode, prompts, voice macros, run log. Port of SettingsView.</summary>
 internal sealed class SettingsForm : Form
 {
-    public const int RunLogTab = 4;
+    public const int RunLogTab = 5;
+    private const int BackupTab = 4;
 
     private readonly AppController _controller;
     private readonly AppSettings _draft;
@@ -65,6 +67,7 @@ internal sealed class SettingsForm : Form
 
     // Macros
     private readonly DataGridView _macros;
+    private readonly BackupProvidersPanel _backups;
 
     // Run log
     private readonly ListView _historyList;
@@ -199,6 +202,10 @@ internal sealed class SettingsForm : Form
             Text = "If a dictation matches a phrase exactly (ignoring case and punctuation), FreeFlow pastes the text instead — no AI processing.",
         });
         AddTab("Voice Macros", macroPanel);
+
+        // ---- Backup providers ----
+        _backups = new BackupProvidersPanel(s.BackupProviders, controller.BackupProviderKey);
+        AddTab("Backup Providers", _backups);
 
         // ---- Run log ----
         var log = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 220 };
@@ -382,6 +389,13 @@ internal sealed class SettingsForm : Form
         }
 
         s.VoiceMacros = macros;
+        s.BackupProviders = _backups.Backups;
+        if ((ProviderRoster.Validate(s) ?? _backups.MissingKeyProblem()) is { } backupProblem)
+        {
+            MessageBox.Show(this, backupProblem, "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _tabs.SelectedIndex = BackupTab;
+            return;
+        }
 
         foreach (var (binding, role) in new[] { (s.HoldShortcut, ShortcutRole.Hold), (s.ToggleShortcut, ShortcutRole.Toggle), (s.CopyAgainShortcut, ShortcutRole.CopyAgain) })
         {
@@ -410,7 +424,7 @@ internal sealed class SettingsForm : Form
             MessageBox.Show(this, "Could not change the startup setting.", "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        _controller.ApplySettings(Clone(s), _apiKey.Text.Trim(), _controller.TranscriptionApiKey);
+        _controller.ApplySettings(Clone(s), _apiKey.Text.Trim(), _controller.TranscriptionApiKey, _backups.Keys);
         Close();
     }
 

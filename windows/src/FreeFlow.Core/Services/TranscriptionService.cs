@@ -7,6 +7,17 @@ public sealed class TranscriptionException : Exception
     public TranscriptionException(string message) : base(message) { }
     public TranscriptionException(string message, Exception inner) : base(message, inner) { }
 
+    /// <summary>True for HTTP 429 (rate limit or quota exceeded); failover may try another provider.</summary>
+    public bool IsRateLimited { get; private init; }
+
+    /// <summary>How long the provider asked us to wait (from its rate-limit headers).</summary>
+    public double RetryAfterSeconds { get; private init; }
+
+    public bool IsDailyLimit { get; private init; }
+
+    public static TranscriptionException RateLimited(string message, double retryAfterSeconds, bool isDaily) =>
+        new("Submission failed: " + message) { IsRateLimited = true, RetryAfterSeconds = retryAfterSeconds, IsDailyLimit = isDaily };
+
     public static TranscriptionException InvalidBaseUrl(string message) => new("Invalid provider URL: " + message);
     public static TranscriptionException SubmissionFailed(string message) => new("Submission failed: " + message);
     public static TranscriptionException TimedOut(double seconds) => new($"Transcription timed out after {(int)seconds}s");
@@ -47,7 +58,7 @@ public static class ProviderUrls
 }
 
 /// <summary>OpenAI-compatible /audio/transcriptions client. Port of Sources/TranscriptionService.swift.</summary>
-public sealed class TranscriptionService
+public sealed class TranscriptionService : ITranscriber
 {
     private static readonly HashSet<string> ModelsSupportingVerboseJson = new(StringComparer.Ordinal)
     {
@@ -143,6 +154,12 @@ public sealed class TranscriptionService
         catch (ProviderTimeoutException)
         {
             throw TranscriptionException.TimedOut(_timeoutSeconds);
+        }
+
+        if (response.StatusCode == 429)
+        {
+            var cooldown = LlmCooldownManager.RateLimitCooldown(response.Header);
+            throw TranscriptionException.RateLimited(FriendlyHttpMessage(429, _baseUrl.Host), cooldown.Seconds, cooldown.IsDaily);
         }
 
         if (response.StatusCode != 200)

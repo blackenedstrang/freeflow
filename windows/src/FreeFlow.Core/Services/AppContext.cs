@@ -77,8 +77,12 @@ public sealed class ContextInferenceService
         return trimmed.Length == 0 ? Prompts.DefaultContextPrompt : trimmed;
     }
 
+    /// <summary>The failure from the last <see cref="InferAsync"/> call, or null if it produced a summary.</summary>
+    public ContextInferenceFailure? LastFailure { get; private set; }
+
     public async Task<DictationContext> InferAsync(ForegroundSnapshot snapshot, CancellationToken ct)
     {
+        LastFailure = null;
         var systemPrompt = ResolveContextPrompt();
         string activity;
         string? prompt = null;
@@ -94,6 +98,7 @@ public sealed class ContextInferenceService
         {
             var result = await InferWithAttemptsAsync(snapshot, systemPrompt, ct).ConfigureAwait(false);
             activity = result.Activity ?? result.Failure!.Summary;
+            LastFailure = result.Activity is null ? result.Failure : null;
             prompt = result.Prompt;
         }
 

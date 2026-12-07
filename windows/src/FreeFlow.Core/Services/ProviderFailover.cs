@@ -19,6 +19,9 @@ public sealed record TranscriptionProvider(string Label, string CooldownKey, ITr
 /// </summary>
 public sealed class FailoverTranscriber
 {
+    /// <summary>Longest time a rate-limited transcription provider is skipped (15 minutes).</summary>
+    public const double MaxCooldownSeconds = 15 * 60;
+
     private readonly IReadOnlyList<TranscriptionProvider> _providers;
     private readonly LlmCooldownManager _cooldowns;
 
@@ -45,8 +48,15 @@ public sealed class FailoverTranscriber
             }
             catch (TranscriptionException ex) when (ex.IsRateLimited)
             {
-                _cooldowns.SetCooldown(provider.CooldownKey, ex.RetryAfterSeconds, ex.IsDailyLimit);
+                // Capped and never persisted: the main provider is retried at least every 15 minutes,
+                // so a plan upgrade or an early reset is picked up without restarting the app.
+                _cooldowns.SetCooldown(provider.CooldownKey, Math.Min(ex.RetryAfterSeconds, MaxCooldownSeconds), persist: false);
                 lastRateLimit = ex;
+            }
+            catch (Exception ex) when (lastRateLimit is not null && provider.IsBackup && ex is not OperationCanceledException)
+            {
+                // The main provider is already rate limited: a broken backup (bad key, timeout, 5xx)
+                // must not end the chain while later backups may still work.
             }
         }
 
@@ -103,6 +113,7 @@ public sealed class FailoverPostProcessor : IPostProcessor
     private async Task<PostProcessingResult> RunAsync(Func<IPostProcessor, Task<PostProcessingResult>> operation, CancellationToken cancellationToken)
     {
         LastBackupLabel = null;
+        var rateLimited = false;
         for (var i = 0; i < _providers.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -110,13 +121,22 @@ public sealed class FailoverPostProcessor : IPostProcessor
             try
             {
                 var result = await operation(_providers[i].Service).ConfigureAwait(false);
-                if (result.RateLimited && !isLast) continue;
+                if (result.RateLimited && !isLast)
+                {
+                    rateLimited = true;
+                    continue;
+                }
+
                 LastBackupLabel = i == 0 || result.RateLimited ? null : _providers[i].Label;
                 return result;
             }
             catch (PostProcessingException error) when (IsRateLimit(error) && !isLast)
             {
-                // Try the next provider.
+                rateLimited = true;
+            }
+            catch (Exception error) when (rateLimited && i > 0 && !isLast && error is not OperationCanceledException)
+            {
+                // After a rate limit, a broken backup must not end the chain while later backups may work.
             }
         }
 
@@ -133,14 +153,18 @@ public static class ContextFailover
         CancellationToken cancellationToken)
     {
         if (providers.Count == 0) throw new ArgumentException("At least one provider is required.", nameof(providers));
+        var rateLimitedSoFar = false;
         for (var i = 0; i < providers.Count; i++)
         {
             var (label, service) = providers[i];
             var context = await service.InferAsync(snapshot, cancellationToken).ConfigureAwait(false);
             var rateLimited = service.LastFailure is { Kind: ContextInferenceFailureKind.HttpStatus, Status: 429 };
-            if (!rateLimited || i == providers.Count - 1 || cancellationToken.IsCancellationRequested)
+            // After a rate limit, any failing backup (not just a rate-limited one) moves on to the next.
+            var failedBackup = rateLimitedSoFar && i > 0 && service.LastFailure is not null;
+            rateLimitedSoFar |= rateLimited;
+            if ((!rateLimited && !failedBackup) || i == providers.Count - 1 || cancellationToken.IsCancellationRequested)
             {
-                return (context, i == 0 || rateLimited ? null : label);
+                return (context, i == 0 || service.LastFailure is not null ? null : label);
             }
         }
 
@@ -221,6 +245,44 @@ public static class ProviderRoster
         }
 
         return null;
+    }
+
+    /// <summary>True when every URL of the entry points at this machine (localhost / 127.0.0.1 / ::1), where no key is needed.</summary>
+    public static bool IsLocalOnly(BackupProvider backup)
+    {
+        var hosts = new[] { backup.TranscriptionBaseUrl, backup.ChatBaseUrl }
+            .Where(u => u.Trim().Length != 0)
+            .Select(u => Uri.TryCreate(u.Trim(), UriKind.Absolute, out var uri) ? uri.Host.ToLowerInvariant() : null)
+            .ToList();
+        return hosts.Count != 0 && hosts.All(h => h is "localhost" or "127.0.0.1" or "[::1]" or "::1");
+    }
+
+    /// <summary>
+    /// The enabled backups that may actually be used, in order, with their display index. Enforces the
+    /// "different service" rule at run time too, so a backup that collides with the main provider (for
+    /// example after Setup changed the main URL) or with an earlier backup is skipped, never used.
+    /// </summary>
+    public static IReadOnlyList<(BackupProvider Backup, int Index)> UsableBackups(AppSettings settings)
+    {
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var url in new[] { settings.ApiBaseUrl, settings.TranscriptionApiUrl })
+        {
+            if (ServiceOf(url) is { } service) taken.Add(service);
+        }
+
+        var result = new List<(BackupProvider, int)>();
+        for (var i = 0; i < settings.BackupProviders.Count; i++)
+        {
+            var backup = settings.BackupProviders[i];
+            if (!backup.Enabled) continue;
+            var services = new[] { backup.HandlesTranscription ? backup.TranscriptionBaseUrl : "", backup.HandlesChat ? backup.ChatBaseUrl : "" }
+                .Select(ServiceOf).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if (services.Count == 0 || services.Overlaps(taken)) continue;
+            taken.UnionWith(services);
+            result.Add((backup, i));
+        }
+
+        return result;
     }
 
     /// <summary>Cooldown key for one provider + model, kept separate from the primary's per-model keys.</summary>

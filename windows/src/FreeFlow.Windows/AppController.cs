@@ -161,14 +161,15 @@ internal sealed class AppController : IDisposable
         settings.Normalize();
         if (!settings.ContextCaptureEnabled && _settings.ContextCaptureEnabled) InvalidateContext();
         var removedBackups = _settings.BackupProviders.Select(b => b.Id).Except(settings.BackupProviders.Select(b => b.Id)).ToList();
+        // Save the settings first: if that fails, no backup keys have been changed or deleted yet.
+        _store.SaveSettings(settings);
         _settings = settings;
-        foreach (var id in removedBackups) _store.SetSecret(SecretKeys.BackupProviderKey(id), "");
         foreach (var (id, key) in backupKeys ?? new Dictionary<Guid, string>())
         {
             if (settings.BackupProviders.Any(b => b.Id == id)) _store.SetSecret(SecretKeys.BackupProviderKey(id), key.Trim());
         }
 
-        _store.SaveSettings(settings);
+        foreach (var id in removedBackups) _store.SetSecret(SecretKeys.BackupProviderKey(id), "");
         if (apiKey != _apiKey)
         {
             _store.SetSecret(SecretKeys.ApiKey, apiKey);
@@ -952,13 +953,14 @@ internal sealed class AppController : IDisposable
 
     private string? ResolvedTranscriptionLanguage => _settings.TranscriptionLanguage.Trim().Length == 0 ? null : _settings.TranscriptionLanguage.Trim();
 
-    /// <summary>Enabled backups, in order, with their stored keys (entries without a key are skipped).</summary>
+    /// <summary>
+    /// Usable backups (enabled, and a different service from the main provider and earlier backups), in
+    /// order, with their stored keys. Entries without a key are skipped unless they are local servers.
+    /// </summary>
     private IEnumerable<(BackupProvider Backup, string Key, string Label)> ActiveBackups(AppSettings settings) =>
-        settings.BackupProviders
-            .Select((backup, index) => (Backup: backup, Index: index))
-            .Where(x => x.Backup.Enabled)
+        ProviderRoster.UsableBackups(settings)
             .Select(x => (x.Backup, Key: BackupProviderKey(x.Backup.Id), Label: ProviderRoster.DisplayName(x.Backup, x.Index)))
-            .Where(x => x.Key.Length != 0);
+            .Where(x => x.Key.Length != 0 || ProviderRoster.IsLocalOnly(x.Backup));
 
     /// <summary>Main transcription provider first, then backups that handle transcription.</summary>
     private FailoverTranscriber MakeTranscriber()

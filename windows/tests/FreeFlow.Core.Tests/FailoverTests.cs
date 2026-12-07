@@ -173,6 +173,99 @@ internal static class FailoverTests
         T.Expect(context.SummaryForPostProcessing.Contains("synthetic note", StringComparison.Ordinal), "backup summary is used");
     }
 
+    public static async Task TestTranscriptionSkipsBrokenBackupAfterRateLimit()
+    {
+        var hosts = new Hosts()
+            .On("main.example.invalid", () => RateLimited())
+            .On("broken.example.invalid", () => Json(401, "{}"))
+            .On("good.example.invalid", () => Transcript("from good backup"));
+        var transcriber = new FailoverTranscriber(
+            [Provider("main provider", "main.example.invalid", hosts, false), Provider("Broken", "broken.example.invalid", hosts, true), Provider("Good", "good.example.invalid", hosts, true)],
+            new LlmCooldownManager(new InMemoryKeyValueStore()));
+        var (text, provider) = await transcriber.TranscribeAsync([1], "recording.wav", CancellationToken.None).ConfigureAwait(false);
+        T.Equal(text, "from good backup");
+        T.Equal(provider.Label, "Good");
+    }
+
+    public static async Task TestTranscriptionCooldownIsCappedAndNotPersisted()
+    {
+        var now = Start;
+        var store = new InMemoryKeyValueStore();
+        var cooldowns = new LlmCooldownManager(store, () => now);
+        var mainLimited = true;
+        var hosts = new Hosts()
+            .On("main.example.invalid", () => mainLimited ? RateLimited(20 * 3600) : Transcript("from main"))
+            .On("backup.example.invalid", () => Transcript("from backup"));
+        var transcriber = new FailoverTranscriber(
+            [Provider("main provider", "main.example.invalid", hosts, false), Provider("Backup", "backup.example.invalid", hosts, true)],
+            cooldowns);
+        await transcriber.TranscribeAsync([1], "recording.wav", CancellationToken.None).ConfigureAwait(false);
+        var key = ProviderRoster.CooldownKey("transcription", "https://main.example.invalid/v1", "model");
+        T.Equal(store.GetString(LlmCooldownManager.StoreKey(key)), null);
+        T.Equal(new LlmCooldownManager(store, () => now).IsInCooldown(key), false); // nothing survives a restart
+        now = now.AddSeconds(FailoverTranscriber.MaxCooldownSeconds + 1);
+        mainLimited = false;
+        var (text, _) = await transcriber.TranscribeAsync([1], "recording.wav", CancellationToken.None).ConfigureAwait(false);
+        T.Equal(text, "from main");
+    }
+
+    public static async Task TestCleanupSkipsBrokenBackupAfterRateLimit()
+    {
+        var cooldowns = new LlmCooldownManager(new InMemoryKeyValueStore());
+        var hosts = new Hosts()
+            .On("main.example.invalid", () => RateLimited())
+            .On("broken.example.invalid", () => Json(500, "{}"))
+            .On("good.example.invalid", () => Chat("Synthetic cleaned text."));
+        var processor = new FailoverPostProcessor(
+        [
+            ("main provider", Chatter("main.example.invalid", hosts, cooldowns, "model")),
+            ("Broken", Chatter("broken.example.invalid", hosts, cooldowns, "model", "provider:chat:broken.example.invalid/")),
+            ("Good", Chatter("good.example.invalid", hosts, cooldowns, "model", "provider:chat:good.example.invalid/")),
+        ]);
+        var result = await processor.PostProcessAsync("synthetic words", "", "").ConfigureAwait(false);
+        T.Equal(result.Transcript, "Synthetic cleaned text.");
+        T.Equal(processor.LastBackupLabel, "Good");
+    }
+
+    public static async Task TestContextSkipsBrokenBackupAfterRateLimit()
+    {
+        var hosts = new Hosts()
+            .On("main.example.invalid", () => RateLimited())
+            .On("broken.example.invalid", () => Json(401, "{}"))
+            .On("good.example.invalid", () => Chat("The user is editing a synthetic note. They are dictating."));
+        var snapshot = new ForegroundSnapshot("Synthetic Editor", "synthetic.exe", "Synthetic note", null, null, null, "No screenshot");
+        var (context, label) = await ContextFailover.InferAsync(
+        [
+            ("main provider", new ContextInferenceService("synthetic-key", "https://main.example.invalid/v1", "", "model", 20, hosts.Send)),
+            ("Broken", new ContextInferenceService("synthetic-key", "https://broken.example.invalid/v1", "", "model", 20, hosts.Send)),
+            ("Good", new ContextInferenceService("synthetic-key", "https://good.example.invalid/v1", "", "model", 20, hosts.Send)),
+        ], snapshot, CancellationToken.None).ConfigureAwait(false);
+        T.Equal(label, "Good");
+        T.Expect(context.SummaryForPostProcessing.Contains("synthetic note", StringComparison.Ordinal), "good backup's summary is used");
+    }
+
+    public static void TestUsableBackupsEnforceDifferentServicesAtRunTime()
+    {
+        var settings = WithBackups(
+            Backup("Same as main", "https://api.groq.com/openai/v1"),
+            Backup("Mistral", "https://api.mistral.ai/v1"),
+            Backup("Mistral again", chatUrl: "https://api.mistral.ai/v1"),
+            Backup("Off", "https://api.openai.com/v1"),
+            Backup("Local", "http://localhost:8000/v1"));
+        settings.BackupProviders[3].Enabled = false;
+        T.SequenceEqual(ProviderRoster.UsableBackups(settings).Select(b => b.Backup.Name), ["Mistral", "Local"]);
+        T.SequenceEqual(ProviderRoster.UsableBackups(settings).Select(b => b.Index), [1, 4]);
+    }
+
+    public static void TestLocalOnlyDetection()
+    {
+        T.Equal(ProviderRoster.IsLocalOnly(Backup("Local", "http://localhost:8000/v1")), true);
+        T.Equal(ProviderRoster.IsLocalOnly(Backup("Loopback", "http://127.0.0.1:9000/v1", "http://localhost:1234/v1")), true);
+        T.Equal(ProviderRoster.IsLocalOnly(Backup("Mixed", "http://localhost:8000/v1", "https://api.mistral.ai/v1")), false);
+        T.Equal(ProviderRoster.IsLocalOnly(Backup("Look-alike", "https://localhost.example.invalid/v1")), false);
+        T.Equal(ProviderRoster.IsLocalOnly(Backup("Empty")), false);
+    }
+
     // ---- Validation ----
 
     private static AppSettings WithBackups(params BackupProvider[] backups) => new()

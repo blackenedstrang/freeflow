@@ -34,6 +34,7 @@ internal sealed class BackupProvidersPanel : UserControl
     private readonly TableLayoutPanel _editor;
     private BackupProvider? _current;
     private bool _loading;
+    private bool _labelDirty;
 
     public BackupProvidersPanel(IEnumerable<BackupProvider> backups, Func<Guid, string> storedKey)
     {
@@ -95,8 +96,14 @@ internal sealed class BackupProvidersPanel : UserControl
         Controls.Add(intro);
 
         _list.SelectedIndexChanged += (_, _) => ShowEntry(_list.SelectedIndex);
+        _list.Enter += (_, _) => RefreshSelectedLabel();
         foreach (var box in new Control[] { _name, _transcriptionUrl, _transcriptionModel, _chatUrl, _chatModel, _key }) box.TextChanged += (_, _) => Commit();
-        _enabled.CheckedChanged += (_, _) => Commit();
+        _enabled.CheckedChanged += (_, _) =>
+        {
+            Commit();
+            RefreshSelectedLabel();
+        };
+        _name.Leave += (_, _) => RefreshSelectedLabel();
         RefreshList(_backups.Count > 0 ? 0 : -1);
     }
 
@@ -112,7 +119,7 @@ internal sealed class BackupProvidersPanel : UserControl
         for (var i = 0; i < _backups.Count; i++)
         {
             if (_backups[i].Enabled && (_keys.GetValueOrDefault(_backups[i].Id) ?? "").Trim().Length == 0
-                && !IsLocal(_backups[i]))
+                && !ProviderRoster.IsLocalOnly(_backups[i]))
             {
                 return $"{ProviderRoster.DisplayName(_backups[i], i)}: enter its API key, or disable the entry.";
             }
@@ -120,12 +127,6 @@ internal sealed class BackupProvidersPanel : UserControl
 
         return null;
     }
-
-    private static bool IsLocal(BackupProvider backup) =>
-        new[] { backup.TranscriptionBaseUrl, backup.ChatBaseUrl }
-            .Select(ProviderRoster.ServiceOf)
-            .Where(s => s is not null)
-            .All(s => s!.StartsWith("localhost", StringComparison.Ordinal) || s.StartsWith("127.0.0.1", StringComparison.Ordinal));
 
     private static BackupProvider Copy(BackupProvider source) => Copy(source, newId: false);
 
@@ -211,13 +212,22 @@ internal sealed class BackupProvidersPanel : UserControl
         _current.ChatBaseUrl = _chatUrl.Text.Trim();
         _current.ChatModel = _chatModel.Text.Trim();
         _keys[_current.Id] = _key.Text.Trim();
-        if (nameChanged)
-        {
-            var index = _backups.IndexOf(_current);
-            _loading = true;
-            _list.Items[index] = $"{index + 1}. {ProviderRoster.DisplayName(_current, index)}{(_current.Enabled ? "" : " (off)")}";
-            _loading = false;
-        }
+        if (nameChanged) _labelDirty = true;
+    }
+
+    /// <summary>
+    /// Updates the selected entry's list label. Called when the Name box loses focus or Enabled changes,
+    /// not on every keystroke: replacing a ListBox item resets its selection.
+    /// </summary>
+    private void RefreshSelectedLabel()
+    {
+        if (!_labelDirty || _current is null) return;
+        _labelDirty = false;
+        var index = _backups.IndexOf(_current);
+        _loading = true;
+        _list.Items[index] = $"{index + 1}. {ProviderRoster.DisplayName(_current, index)}{(_current.Enabled ? "" : " (off)")}";
+        _list.SelectedIndex = index;
+        _loading = false;
     }
 
     /// <summary>Checks the key against the provider's models endpoint (chat URL first, else transcription URL).</summary>

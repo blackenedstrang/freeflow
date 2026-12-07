@@ -74,8 +74,10 @@ In **Settings › Backup Providers**, add one or more providers that FreeFlow us
 - Transcription, cleanup and context each fail over on their own.
 - **Add ▾** has starting templates for Mistral, OpenAI, Together AI, DeepInfra and a local Speaches server. Check the model names on the provider's site.
 - When a backup is used, the overlay shows a short blue note, and the Run Log records which provider handled each step.
-- Other errors (wrong key, server errors) are not failed over. They would most likely fail the same way, and you should see them.
-- Each entry must be a **different service**. FreeFlow refuses a second entry for the main provider, or two entries for one provider. Using several accounts or keys of one provider to get around its rate limits breaks most providers' terms (Groq's Acceptable Use Policy forbids it), and keys in one organization share the same limit anyway.
+- Errors from the main provider other than rate limits (wrong key, server errors) are not failed over; you should see them. Once the main provider is rate limited, a broken backup is skipped and the next one is tried.
+- A rate-limited provider is skipped for at most 15 minutes, so the main provider is tried again soon after its limit resets or your plan changes.
+- Local servers (localhost) don't need an API key.
+- Each entry must be a **different service**. FreeFlow refuses a second entry for the main provider, or two entries for one provider, both in Settings and in Setup, and skips any such entry at run time. Using several accounts or keys of one provider to get around its rate limits breaks most providers' terms (Groq's Acceptable Use Policy forbids it), and keys in one organization share the same limit anyway.
 - Privacy: a backup receives the same data the main provider would have received: audio, transcript, and app context if context capture is on. Its own terms and data policy apply. Backup keys are encrypted with DPAPI like the main key.
 
 See [issue #2](https://github.com/blackenedstrang/freeflow/issues/2) for suggested providers.

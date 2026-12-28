@@ -1,12 +1,27 @@
 name: Check
 
+# Windows-only changes skip this macOS job.
 on:
   pull_request:
     branches:
       - main
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "Resources/**"
+      - "Makefile"
+      - "*.plist"
+      - "*.entitlements"
   push:
     branches:
       - main
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "Resources/**"
+      - "Makefile"
+      - "*.plist"
+      - "*.entitlements"
   workflow_dispatch:
 
 permissions:

@@ -4,6 +4,31 @@ FreeFlow is a native macOS menu-bar dictation app built directly with `swiftc`
 and Make. It does not use Swift Package Manager or an Xcode project. Preserve
 that architecture unless the user explicitly approves a migration.
 
+## Current focus: Windows only
+
+This fork develops the Windows port in `windows/`. Until the user explicitly asks
+for macOS work:
+
+- Do not build, run, test, or change the macOS app (`Sources/`, `Tests/`,
+  `Makefile`), and do not run `make check`.
+- Do not wait for, re-run, or fix the macOS workflows (**Check** and **Dev
+  Release**). They do not block a Windows pull request or its merge.
+- Implement features for Windows only. Backporting them to macOS and upstream
+  is separate, later work that the user will ask for and test.
+
+For Windows changes, verify with the following instead of `make check`:
+
+```bash
+dotnet build windows/FreeFlow.slnx -c Release
+dotnet run --project windows/tests/FreeFlow.Core.Tests -c Release
+git diff --check
+```
+
+The **Windows** workflow must be green before merging. It also runs the
+end-to-end test on a real Windows desktop.
+
+The macOS instructions below apply only once macOS work is requested.
+
 ## Repository map
 
 - `Sources/App.swift` and `Sources/AppDelegate.swift`: app lifecycle.

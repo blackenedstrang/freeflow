@@ -1,0 +1,140 @@
+name: Windows Release
+
+# Publishes every Windows change merged to main as a signed prerelease that installed copies of
+# FreeFlow can update to. Needs the secret WINDOWS_UPDATE_SIGNING_KEY (ECDSA P-256, PEM) in the
+# "windows-release" environment; without it nothing is published. See windows/README.md.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "windows/src/**"
+      - "windows/Directory.Build.props"
+      - ".github/workflows/windows-release.yml"
+      - ".github/scripts/windows-update-manifest.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  VERSION: 0.1.${{ github.run_number }}
+
+jobs:
+  key:
+    name: Read update key
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: windows-release
+    outputs:
+      public-key: ${{ steps.key.outputs.public-key }}
+    steps:
+      - name: Derive public key
+        id: key
+        env:
+          SIGNING_KEY: ${{ secrets.WINDOWS_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::WINDOWS_UPDATE_SIGNING_KEY is not set, so no Windows release was published. See windows/README.md."
+            exit 0
+          fi
+          PUBLIC_KEY="$(printf '%s\n' "$SIGNING_KEY" | tr -d '\r' | openssl pkey -pubout -outform DER | base64 -w0)"
+          echo "public-key=$PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Test and build
+    needs: key
+    if: needs.key.outputs.public-key != ''
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      UPDATE_PUBLIC_KEY: ${{ needs.key.outputs.public-key }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install .NET 10 SDK
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "dotnet"
+          $script = Join-Path $env:RUNNER_TEMP "dotnet-install.ps1"
+          Invoke-WebRequest -Uri "https://dot.net/v1/dotnet-install.ps1" -OutFile $script
+          & $script -Channel 10.0 -InstallDir $installDir
+          $installDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "DOTNET_ROOT=$installDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run tests
+        run: dotnet run --project windows/tests/FreeFlow.Core.Tests -c Release
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/release
+          for ARCH in x64 arm64; do
+            dotnet publish windows/src/FreeFlow.Windows -c Release -r "win-$ARCH" \
+              "-p:Version=$VERSION" "-p:UpdatePublicKey=$UPDATE_PUBLIC_KEY" -o "out/win-$ARCH"
+            mv "out/win-$ARCH/FreeFlow.exe" "out/release/FreeFlow-windows-$ARCH.exe"
+          done
+
+      - name: Run end-to-end test on the release build
+        timeout-minutes: 10
+        run: |
+          dotnet build windows/tests/FreeFlow.E2E -c Release -o out/e2e
+          out/e2e/FreeFlow.E2E.exe out/release/FreeFlow-windows-x64.exe e2e-artifacts
+
+      - name: Hand over to the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release
+          path: out/release/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Sign and publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: windows-release
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get the builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+          path: release
+
+      - name: Describe and sign the update
+        env:
+          WINDOWS_UPDATE_SIGNING_KEY: ${{ secrets.WINDOWS_UPDATE_SIGNING_KEY }}
+        run: .github/scripts/windows-update-manifest.sh "$VERSION" release
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="windows-v$VERSION"
+          PREVIOUS="$(git tag --list 'windows-v*' --sort=-v:refname | head -n 1)"
+          git log --no-merges --format='- %s' ${PREVIOUS:+"$PREVIOUS.."}"$GITHUB_SHA" -- windows > notes.md
+          [ -s notes.md ] || echo "- Maintenance release" > notes.md
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "FreeFlow for Windows $VERSION" --notes-file notes.md --prerelease

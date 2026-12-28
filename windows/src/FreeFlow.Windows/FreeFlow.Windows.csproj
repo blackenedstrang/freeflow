@@ -32,6 +32,10 @@
   <ItemGroup>
     <ProjectReference Include="..\FreeFlow.Core\FreeFlow.Core.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="'$(UpdatePublicKey)' != ''">
+    <!-- Set only by the release workflow; without it the build does not update itself. -->
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\FreeFlow.ico" LogicalName="FreeFlow.ico" />
   </ItemGroup>

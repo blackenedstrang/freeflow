@@ -22,6 +22,14 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length >= 3 && args[0] == "update")
+        {
+            _artifacts = Path.GetFullPath(args.Length > 3 ? args[3] : "e2e-artifacts");
+            Directory.CreateDirectory(_artifacts);
+            UpdateScenario.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+            return Finish();
+        }
+
         if (args.Length < 1 || !File.Exists(args[0]))
         {
             Console.WriteLine("usage: FreeFlow.E2E <path to FreeFlow.exe> [artifacts dir]");
@@ -168,13 +176,13 @@ internal static class Program
         return Failures.Count == 0 ? 0 : 1;
     }
 
-    private static void Check(bool condition, string description)
+    internal static void Check(bool condition, string description)
     {
         Console.WriteLine((condition ? "PASS " : "FAIL ") + description);
         if (!condition) Failures.Add(description);
     }
 
-    private static bool WaitUntil(TimeSpan timeout, Func<bool> condition)
+    internal static bool WaitUntil(TimeSpan timeout, Func<bool> condition)
     {
         var watch = Stopwatch.StartNew();
         while (watch.Elapsed < timeout)
@@ -189,7 +197,7 @@ internal static class Program
 
     private static string Shorten(string text) => text.Length > 120 ? text[..120] + "…" : text.ReplaceLineEndings(" ");
 
-    private static void TryKill(Process process)
+    internal static void TryKill(Process process)
     {
         try
         {
@@ -205,7 +213,7 @@ internal static class Program
 
     // ---- Setup ----
 
-    private static void Seed(string dataDir, string baseUrl, string backupBaseUrl)
+    internal static void Seed(string dataDir, string baseUrl, string backupBaseUrl)
     {
         var store = new SettingsStore(dataDir, new DpapiForFreeFlow());
         var backup = new BackupProvider
@@ -318,7 +326,7 @@ internal static class Program
         return null;
     }
 
-    private static List<IntPtr> VisibleWindows(int processId)
+    internal static List<IntPtr> VisibleWindows(int processId)
     {
         var result = new List<IntPtr>();
         Native.EnumWindows((hwnd, _) =>
@@ -330,7 +338,7 @@ internal static class Program
         return result;
     }
 
-    private static List<string> VisibleWindowTitles(int processId) =>
+    internal static List<string> VisibleWindowTitles(int processId) =>
         VisibleWindows(processId).Select(hwnd =>
         {
             var builder = new StringBuilder(256);
@@ -343,7 +351,7 @@ internal static class Program
         VisibleWindows(processId).Any(hwnd => (Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE) & Native.WS_EX_TOOLWINDOW) != 0);
 
     /// <summary>Saves the desktop for the CI artifact. FreeFlow's overlay is excluded from capture by design.</summary>
-    private static void Screenshot(string name)
+    internal static void Screenshot(string name)
     {
         try
         {

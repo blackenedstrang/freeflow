@@ -8,11 +8,17 @@ namespace FreeFlow.Windows;
 internal static class Program
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        // The downloaded new version runs as a helper that replaces the installed exe (see UpdateProcess).
+        if (args.Length > 0 && args[0] == UpdateProcess.ApplyArgument) return UpdateProcess.RunHelper(args);
+        var finishToken = args.Length == 2 && args[0] == UpdateProcess.FinishArgument ? args[1] : null;
+        if (finishToken is not null && TestMode.FailAfterUpdate) return 1;
+        var updateFailed = args.Length == 1 && args[0] == UpdateProcess.FailedArgument;
+
         // One instance per user session: a second keyboard hook would double-handle shortcuts.
         using var mutex = new Mutex(initiallyOwned: true, @"Local\FreeFlow.Windows.SingleInstance", out var createdNew);
-        if (!createdNew)
+        if (!createdNew && !((finishToken is not null || updateFailed) && WaitForPreviousInstance(mutex)))
         {
             MessageBox.Show("FreeFlow is already running. Look for its icon in the notification area (system tray).", "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
@@ -56,7 +62,19 @@ internal static class Program
         SystemEvents.SessionSwitch += OnSessionSwitch;
         try
         {
-            using var context = new TrayApplicationContext(controller);
+            using var context = new TrayApplicationContext(controller, updateFailed);
+            if (finishToken is not null)
+            {
+                // First idle moment of the message loop: hook, tray and settings all came up.
+                void ReportOnce(object? sender, EventArgs e)
+                {
+                    Application.Idle -= ReportOnce;
+                    UpdateProcess.ReportStarted(finishToken);
+                }
+
+                Application.Idle += ReportOnce;
+            }
+
             Application.Run(context);
         }
         finally
@@ -65,6 +83,19 @@ internal static class Program
         }
 
         return 0;
+    }
+
+    /// <summary>After an update the previous process may need a moment to disappear.</summary>
+    private static bool WaitForPreviousInstance(Mutex mutex)
+    {
+        try
+        {
+            return mutex.WaitOne(TimeSpan.FromSeconds(15));
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;
+        }
     }
 
     /// <summary>Shows a generic message; never includes transcripts, clipboard or other user content.</summary>

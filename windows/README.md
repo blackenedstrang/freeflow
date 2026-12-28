@@ -10,7 +10,9 @@ provider protocol. The platform-independent logic was ported to C# in `src/FreeF
 ## Install and run
 
 1. Get `FreeFlow.exe`:
-   - **From CI:** open the latest successful **Windows** workflow run in GitHub Actions and
+   - **Released build (recommended, updates itself):** download `FreeFlow-windows-x64.exe` from the newest `windows-v…`
+     entry on the [releases page](https://github.com/blackenedstrang/freeflow/releases).
+   - **From CI (doesn't update itself):** open the latest successful **Windows** workflow run in GitHub Actions and
      download the `FreeFlow-windows-x64` artifact (`FreeFlow-windows-arm64` for ARM PCs).
    - **Build it yourself** (any OS with the .NET 10 SDK):
      ```bash
@@ -62,7 +64,7 @@ Login, Re-run Setup, Check for Updates and Quit.
 | Recording overlay with level meter, Hold/Tap badge, timer, stop button | ✅ Never takes focus and is excluded from screenshots |
 | Run log with retry/delete/clear (last 20) | ✅ |
 | Microphone selection, sounds and volume, launch at login | ✅ |
-| Auto-updater | ⚠️ Intentionally not ported. "Check for Updates" opens the releases page |
+| Updates | ✅ Checks GitHub, notifies you and installs with one click (see "Updates" below) |
 | Fn key presets | ➖ Software can't see Fn on Windows. Right Ctrl / Right Alt / F8 replace it |
 
 ## Backup providers
@@ -81,6 +83,37 @@ In **Settings › Backup Providers**, add one or more providers that FreeFlow us
 - Privacy: a backup receives the same data the main provider would have received: audio, transcript, and app context if context capture is on. Its own terms and data policy apply. Backup keys are encrypted with DPAPI like the main key.
 
 See [issue #2](https://github.com/blackenedstrang/freeflow/issues/2) for suggested providers.
+
+## Updates
+
+Release builds look for a new version 30 seconds after start and then every 4 hours. You can change the interval or
+turn this off in **Settings › General › Updates**. **Check for Updates…** in the tray menu checks right away.
+
+- When a new version exists, a notification appears and the tray menu shows **Update to …**. The update window lists
+  what changed and offers **Install now**, **Later** and **Skip this version**. Nothing is installed until you choose to.
+- FreeFlow waits for a running dictation to finish, then restarts as the new version. Settings, keys and the run log stay.
+- The new version must start successfully, or the previous one is restored automatically.
+- Every update is signed. FreeFlow checks the signature, version and file hash, refuses older versions, and downloads
+  only from GitHub over HTTPS. The check sends no personal data.
+- `FreeFlow.exe` must be in a folder you can write to, such as `%LOCALAPPDATA%\Programs\FreeFlow\`.
+- Builds from CI artifacts or your own PC don't update themselves. Install a build from the
+  [releases page](https://github.com/blackenedstrang/freeflow/releases) once; from then on it updates itself.
+
+### Publishing updates (maintainers)
+
+`.github/workflows/windows-release.yml` publishes each Windows change merged to `main` as release
+`windows-v0.1.<run number>`. It needs a signing key, which you create once:
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out windows-update-key.pem
+```
+
+1. In the repository's **Settings › Environments**, create `windows-release` and limit its deployment branches to `main`.
+2. Add an environment secret `WINDOWS_UPDATE_SIGNING_KEY` with the whole contents of the file.
+3. Keep a safe offline copy of the file and delete it from your PC.
+
+Whoever has this key and can publish releases here can update every installed copy. If it is lost or replaced,
+installed copies refuse further updates, and a build signed with the new key has to be installed by hand once.
 
 ## Privacy and security
 

@@ -42,6 +42,7 @@ public sealed class AppSettings
     public const string DefaultPostProcessingFallbackModel = "qwen/qwen3.8-27b";
     public const string DefaultContextModel = "qwen/qwen3.8-27b";
     public const int DefaultContextScreenshotMaxDimension = 1024;
+    public const int DefaultUpdateCheckIntervalHours = 4;
     public static readonly int[] ContextScreenshotDimensionOptions = [1024, 768, 640, 512];
 
     public static readonly (string Code, string Name)[] TranscriptionLanguageOptions =
@@ -103,6 +104,11 @@ public sealed class AppSettings
 
     /// <summary>Tried in order when the primary provider is rate limited. Empty = failover off.</summary>
     public List<BackupProvider> BackupProviders { get; set; } = [];
+
+    /// <summary>Look for new versions while running. Updates are only installed when the user asks.</summary>
+    public bool AutomaticUpdateChecks { get; set; } = true;
+    public int UpdateCheckIntervalHours { get; set; } = DefaultUpdateCheckIntervalHours;
+    public string SkippedUpdateVersion { get; set; } = "";
     public string SelectedMicrophoneId { get; set; } = "";
     public bool ShowRecordingTimer { get; set; }
 
@@ -144,6 +150,8 @@ public sealed class AppSettings
         ShortcutStartDelay = Math.Min(ShortcutStartDelay, 2);
         if (!double.IsFinite(SoundVolume)) SoundVolume = 1;
         SoundVolume = Math.Clamp(SoundVolume, 0, 1);
+        UpdateCheckIntervalHours = Math.Clamp(UpdateCheckIntervalHours, 1, 168);
+        SkippedUpdateVersion ??= "";
         VoiceMacros = (VoiceMacros ?? []).Where(m => m is not null).ToList();
         BackupProviders = (BackupProviders ?? []).Where(b => b is not null).ToList();
         foreach (var backup in BackupProviders)

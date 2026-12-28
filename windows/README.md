@@ -104,9 +104,15 @@ turn this off in **Settings › General › Updates**. **Check for Updates…** 
 `.github/workflows/windows-release.yml` publishes each Windows change merged to `main` as release
 `windows-v0.1.<run number>`. It needs a signing key, which you create once:
 
-```bash
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out windows-update-key.pem
+```powershell
+$p = New-Object System.Security.Cryptography.CngKeyCreationParameters
+$p.ExportPolicy = "AllowPlaintextExport"
+$k = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $p)
+$b = [Convert]::ToBase64String($k.Export([System.Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob), "InsertLineBreaks")
+"-----BEGIN PRIVATE KEY-----", $b, "-----END PRIVATE KEY-----" | Set-Content -Encoding Ascii "$HOME\windows-update-key.pem"
 ```
+
+This works in every Windows PowerShell version. `Get-Content "$HOME\windows-update-key.pem" -Raw | Set-Clipboard` copies it.
 
 1. In the repository's **Settings › Environments**, create `windows-release` and limit its deployment branches to `main`.
 2. Add an environment secret `WINDOWS_UPDATE_SIGNING_KEY` with the whole contents of the file.

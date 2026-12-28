@@ -42,6 +42,32 @@ jobs:
         with:
           persist-credentials: false
 
+      # Runs the key snippet from the README in Windows PowerShell 5.1 and signs with the result.
+      - name: Check the documented update-key command
+        shell: powershell
+        run: |
+          $readme = Get-Content windows/README.md -Raw -Encoding UTF8
+          $snippet = [regex]::Match($readme, '(?s)```powershell\r?\n(.*?CngKeyCreationParameters.*?)```').Groups[1].Value
+          if (-not $snippet) { throw "The update-key snippet is missing from windows/README.md." }
+          Invoke-Expression $snippet
+          New-Item -ItemType Directory -Force key-check | Out-Null
+          Set-Content key-check/FreeFlow-windows-x64.exe "synthetic"
+
+      - name: Sign with the documented update key
+        shell: bash
+        run: |
+          set -euo pipefail
+          WINDOWS_UPDATE_SIGNING_KEY="$(cat "$HOME/windows-update-key.pem")"
+          export WINDOWS_UPDATE_SIGNING_KEY
+          .github/scripts/windows-update-manifest.sh 0.1.1 key-check
+          PUBLIC_KEY="$(printf '%s\n' "$WINDOWS_UPDATE_SIGNING_KEY" | tr -d '\r' | openssl pkey -pubout -outform DER | base64 -w0)"
+          printf '%s' "$PUBLIC_KEY" > key-check/public-key.txt
+          head -n 1 "$HOME/windows-update-key.pem" | tr -d '\r' | grep -qx -- '-----BEGIN PRIVATE KEY-----'
+          # A key line inside the public key would make GitHub mask the release workflow's job output.
+          tr -d '\r' < "$HOME/windows-update-key.pem" | grep -v -- '-----' | while read -r LINE; do
+            if [[ "$PUBLIC_KEY" == *"$LINE"* ]]; then echo "::error::key line overlaps the public key"; exit 1; fi
+          done
+
       # Official Microsoft install script instead of a third-party action.
       - name: Install .NET 10 SDK
         shell: pwsh
@@ -57,6 +83,8 @@ jobs:
         run: dotnet --version
 
       - name: Run tests
+        env:
+          FREEFLOW_RELEASE_DIR: ${{ github.workspace }}/key-check
         run: dotnet run --project windows/tests/FreeFlow.Core.Tests -c Release
 
       - name: Publish win-x64

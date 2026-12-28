@@ -20,6 +20,8 @@ internal static class Program
         using var mutex = new Mutex(initiallyOwned: true, @"Local\FreeFlow.Windows.SingleInstance", out var createdNew);
         if (!createdNew && !((finishToken is not null || updateFailed) && WaitForPreviousInstance(mutex)))
         {
+            // The user started FreeFlow again during the update; that copy stays, without a second message.
+            if (finishToken is not null || updateFailed) return 1;
             MessageBox.Show("FreeFlow is already running. Look for its icon in the notification area (system tray).", "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }

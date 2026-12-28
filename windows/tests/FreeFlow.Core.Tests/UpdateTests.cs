@@ -237,6 +237,27 @@ internal static class UpdateTests
         }
     }
 
+    public static void TestFailedReplacementKeepsOldExeAndLeavesNoCopies()
+    {
+        var dir = T.TempDirectory();
+        try
+        {
+            var download = Path.Combine(dir, "download.exe");
+            File.WriteAllBytes(download, NewExe);
+            var target = Path.Combine(dir, "FreeFlow.exe");
+            File.WriteAllText(target, "old");
+            var installer = new UpdateInstaller(target, attempts: 1);
+            Directory.CreateDirectory(installer.BackupPath); // The backup can't be written.
+            T.Throws<UnauthorizedAccessException>(() => installer.Swap(download, FileFor(NewExe)));
+            T.Equal(File.ReadAllText(target), "old");
+            T.Expect(!File.Exists(installer.IncomingPath), "no leftovers");
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     public static void TestUpdateSettingsAreClamped()
     {
         var settings = new AppSettings { UpdateCheckIntervalHours = 0, SkippedUpdateVersion = null! };

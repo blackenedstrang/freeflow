@@ -15,6 +15,7 @@ internal sealed class UpdateForm : Form
     private readonly Button _later = new() { Text = "Later", AutoSize = true };
     private readonly Button _skip = new() { Text = "Skip this version", AutoSize = true };
     private readonly CancellationTokenSource _cancel = new();
+    private bool _handedOver;
 
     public UpdateForm(UpdateService service, AvailableUpdate update)
     {
@@ -77,7 +78,9 @@ internal sealed class UpdateForm : Form
                 new Progress<string>(text =>
                 {
                     _status.Text = text;
-                    if (text.StartsWith("Starting", StringComparison.Ordinal)) _later.Enabled = false; // Past the point of cancelling.
+                    if (!text.StartsWith("Starting", StringComparison.Ordinal)) return;
+                    _handedOver = true; // Past the point of cancelling.
+                    _later.Enabled = false;
                 }),
                 _cancel.Token).ConfigureAwait(true);
         }
@@ -88,6 +91,7 @@ internal sealed class UpdateForm : Form
         catch (Exception ex)
         {
             if (IsDisposed) return;
+            _handedOver = false;
             _status.Text = ex is UpdateException ? ex.Message : "The update failed. The current version was kept.";
             _progress.Visible = false;
             _install.Enabled = true;
@@ -96,6 +100,13 @@ internal sealed class UpdateForm : Form
             _later.Enabled = true;
             _later.Text = "Later";
         }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // The update can't be stopped any more; keep its status visible until the restart.
+        if (_handedOver && !_service.IsRestarting && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        base.OnFormClosing(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

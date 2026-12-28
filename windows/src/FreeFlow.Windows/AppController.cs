@@ -130,6 +130,7 @@ internal sealed class AppController : IDisposable
     public string? ErrorMessage { get; private set; }
     public string LastTranscript { get; private set; } = "";
     public HotkeyManager Hotkeys => _hotkeys;
+    public bool IsRetryingAny => _retrying.Count != 0;
     public bool IsRetrying(Guid id) => _retrying.Contains(id);
 
     public IReadOnlyList<PipelineHistoryItem> LoadHistory()

@@ -46,6 +46,10 @@ jobs:
             echo "::warning::WINDOWS_UPDATE_SIGNING_KEY is not set, so no Windows release was published. See windows/README.md."
             exit 0
           fi
+          if [ "$(printf '%s\n' "$SIGNING_KEY" | tr -d '\r' | head -n 1)" != "-----BEGIN PRIVATE KEY-----" ]; then
+            echo "::error::WINDOWS_UPDATE_SIGNING_KEY must be a PKCS#8 PEM key, as created by the command in windows/README.md."
+            exit 1
+          fi
           PUBLIC_KEY="$(printf '%s\n' "$SIGNING_KEY" | tr -d '\r' | openssl pkey -pubout -outform DER | base64 -w0)"
           echo "public-key=$PUBLIC_KEY" >> "$GITHUB_OUTPUT"
 
@@ -92,6 +96,12 @@ jobs:
         run: |
           dotnet build windows/tests/FreeFlow.E2E -c Release -o out/e2e
           out/e2e/FreeFlow.E2E.exe out/release/FreeFlow-windows-x64.exe e2e-artifacts
+
+      # A broken updater would strand installed copies, so it must work before anything is published.
+      - name: Run update test
+        timeout-minutes: 15
+        shell: bash
+        run: .github/scripts/windows-update-test.sh e2e-artifacts
 
       - name: Hand over to the publish job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

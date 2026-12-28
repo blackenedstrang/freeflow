@@ -39,31 +39,34 @@ public sealed class UpdateInstaller
     }
 
     /// <summary>
-    /// Copies the new exe next to the target, verifies that copy, then swaps by renaming. On any
-    /// failure the original exe is back in place before the exception reaches the caller.
+    /// Copies the new exe next to the target, verifies that copy, then replaces the target in one step.
+    /// There is an exe at the target path at every moment, so a crash or shutdown can't leave none.
     /// </summary>
     public void Swap(string newExe, UpdateFile expected)
     {
-        Retry(() => File.Copy(newExe, IncomingPath, overwrite: true));
         try
         {
+            Retry(() => CopyToDisk(newExe, IncomingPath));
             // Verify the bytes that will actually be installed, not only the earlier download.
             UpdateManifest.VerifyFile(IncomingPath, expected);
-            Retry(() => File.Move(_target, BackupPath, overwrite: true));
-            try
-            {
-                Retry(() => File.Move(IncomingPath, _target));
-            }
-            catch
-            {
-                Retry(() => File.Move(BackupPath, _target, overwrite: true));
-                throw;
-            }
+            Retry(() => CopyToDisk(_target, BackupPath));
+            Retry(() => File.Move(IncomingPath, _target, overwrite: true));
         }
-        finally
+        catch
         {
-            TryDelete(IncomingPath);
+            // The target was not touched; remove the copies.
+            Commit();
+            throw;
         }
+    }
+
+    /// <summary>Copies and flushes to disk, so a power cut after the swap can't leave a damaged file.</summary>
+    private static void CopyToDisk(string from, string to)
+    {
+        using var source = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var target = new FileStream(to, FileMode.Create, FileAccess.Write, FileShare.None);
+        source.CopyTo(target);
+        target.Flush(flushToDisk: true);
     }
 
     /// <summary>Puts the previous exe back. Returns false when there is none.</summary>
@@ -74,8 +77,12 @@ public sealed class UpdateInstaller
         return true;
     }
 
-    /// <summary>Removes the previous exe once the new version runs. Best effort.</summary>
-    public void Commit() => TryDelete(BackupPath);
+    /// <summary>Removes the previous exe and any unfinished copy once the new version runs. Best effort.</summary>
+    public void Commit()
+    {
+        TryDelete(BackupPath);
+        TryDelete(IncomingPath);
+    }
 
     private void Retry(Action action)
     {

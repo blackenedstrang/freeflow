@@ -213,7 +213,7 @@ internal static class Program
 
     // ---- Setup ----
 
-    internal static void Seed(string dataDir, string baseUrl, string backupBaseUrl)
+    internal static void Seed(string dataDir, string baseUrl, string backupBaseUrl, bool updateChecks = false)
     {
         var store = new SettingsStore(dataDir, new DpapiForFreeFlow());
         var backup = new BackupProvider
@@ -230,6 +230,7 @@ internal static class Program
             ApiBaseUrl = baseUrl,
             ContextCaptureEnabled = true,
             AlertSoundsEnabled = false,
+            AutomaticUpdateChecks = updateChecks, // Off: this scenario must not contact the real GitHub.
             BackupProviders = [backup],
         };
         store.SaveSettings(settings);

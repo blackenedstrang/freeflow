@@ -34,7 +34,7 @@ internal static class UpdateScenario
         using var provider = new FakeProvider();
         try
         {
-            Program.Seed(data, provider.BaseUrl, "http://localhost:1/v1");
+            Program.Seed(data, provider.BaseUrl, "http://localhost:1/v1", updateChecks: true);
 
             Console.WriteLine("-- the new version does not run on this PC");
             using (var server = new ReleaseServer(broken, Path.GetFileName(broken).Replace("-broken", "", StringComparison.Ordinal)))
@@ -51,6 +51,7 @@ internal static class UpdateScenario
             var failing = Start(installed, data, goodServer.Url, failAfterUpdate: true);
             PressInstall(failing);
             Program.Check(Program.WaitUntil(TimeSpan.FromSeconds(90), () => failing.HasExited), "The app closes for the update");
+            Program.Check(Program.WaitUntil(TimeSpan.FromSeconds(60), () => Hash(installed) == newHash), "The new version is installed first");
             Program.Check(
                 Program.WaitUntil(TimeSpan.FromSeconds(120), () => Running(installed).Count == 1 && !File.Exists(installed + ".old") && Hash(installed) == oldHash),
                 "The previous version is restored and started again");

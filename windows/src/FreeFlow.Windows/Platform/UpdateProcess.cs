@@ -41,12 +41,12 @@ internal static class UpdateProcess
 
     private static EventWaitHandle NewVersionReady(string token) => new(false, EventResetMode.ManualReset, @"Local\FreeFlow.Windows.UpdateDone." + token);
 
-    /// <summary>Starts the helper and returns once it is running. Throws, changing nothing, when it does not start.</summary>
-    public static async Task StartHelperAsync(string stagedExe, string targetExe, UpdateFile file)
+    /// <summary>Starts the helper and returns it once it is running. Throws, changing nothing, when it does not start.</summary>
+    public static async Task<Process> StartHelperAsync(string stagedExe, string targetExe, UpdateFile file)
     {
         var token = Guid.NewGuid().ToString("N");
         using var ready = HelperReady(token);
-        Process? helper;
+        Process helper;
         try
         {
             helper = Start(stagedExe, ApplyArgument, targetExe, Environment.ProcessId.ToString(CultureInfo.InvariantCulture), token, file.Size.ToString(CultureInfo.InvariantCulture), file.Sha256);
@@ -56,22 +56,20 @@ internal static class UpdateProcess
             throw new UpdateException("Windows did not allow the new version to start. The current version was kept.", ex);
         }
 
-        using (helper)
+        var started = await Task.Run(() =>
         {
-            var started = await Task.Run(() =>
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed < HelperStartTimeout)
             {
-                var watch = Stopwatch.StartNew();
-                while (watch.Elapsed < HelperStartTimeout)
-                {
-                    if (ready.WaitOne(200)) return true;
-                    if (helper.HasExited) return ready.WaitOne(0);
-                }
+                if (ready.WaitOne(200)) return true;
+                if (helper.HasExited) return false;
+            }
 
-                return false;
-            }).ConfigureAwait(true);
-            if (started) return;
-            TryKill(helper);
-        }
+            return false;
+        }).ConfigureAwait(true);
+        if (started) return helper;
+        TryKill(helper);
+        helper.Dispose();
 
         throw new UpdateException("The new version did not start on this PC. The current version was kept.");
     }

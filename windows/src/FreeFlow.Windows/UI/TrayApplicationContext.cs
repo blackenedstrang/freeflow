@@ -76,7 +76,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         var status = _controller.ErrorMessage is { Length: > 0 } error && _controller.Status == "Error" ? "Error: " + error : _controller.Status;
         _statusItem.Text = status.Length > 80 ? status[..77] + "…" : status;
-        var tip = "FreeFlow — " + status;
+        var tip = $"FreeFlow {BuildInfo.Version} — {status}";
         _tray.Text = tip.Length > 127 ? tip[..126] : tip;
         _tray.Icon = _controller.IsRecording ? TrayIcons.Recording : _controller.IsTranscribing ? TrayIcons.Transcribing : TrayIcons.Idle;
         _recordItem.Text = _controller.IsRecording ? "Stop Recording" : "Start Dictating";

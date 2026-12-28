@@ -44,6 +44,8 @@ internal sealed class SettingsForm : Form
     private readonly TrackBar _volume;
     private readonly CheckBox _timer;
     private readonly CheckBox _launchAtLogin;
+    private readonly CheckBox _updateChecks;
+    private readonly NumericUpDown _updateInterval;
     private readonly NumericUpDown _transcriptionTimeout;
     private readonly NumericUpDown _postTimeout;
     private readonly NumericUpDown _contextTimeout;
@@ -134,6 +136,11 @@ internal sealed class SettingsForm : Form
         _volume = FormLayout.Row(general, "Volume", new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, Value = (int)Math.Round(s.SoundVolume * 100), Width = 260 });
         _timer = FormLayout.Check(general, "Show recording timer", s.ShowRecordingTimer);
         _launchAtLogin = FormLayout.Check(general, "Launch at login", ApiSetupForm.SafeStartupEnabled());
+
+        FormLayout.Header(general, "Updates");
+        _updateChecks = FormLayout.Check(general, "Check for new versions automatically", s.AutomaticUpdateChecks,
+            "Asks GitHub for the list of releases. No personal data is sent, and nothing is installed until you choose to.");
+        _updateInterval = FormLayout.Row(general, "Check every (hours)", new NumericUpDown { Minimum = 1, Maximum = 168, Value = s.UpdateCheckIntervalHours, Width = 90 });
 
         FormLayout.Header(general, "Timeouts (seconds, 0 = default 20)");
         _transcriptionTimeout = FormLayout.Row(general, "Transcription", Seconds(s.TranscriptionTimeoutSeconds));
@@ -344,6 +351,8 @@ internal sealed class SettingsForm : Form
         s.AlertSoundsEnabled = _sounds.Checked;
         s.SoundVolume = _volume.Value / 100.0;
         s.ShowRecordingTimer = _timer.Checked;
+        s.AutomaticUpdateChecks = _updateChecks.Checked;
+        s.UpdateCheckIntervalHours = (int)_updateInterval.Value;
         s.TranscriptionTimeoutSeconds = (double)_transcriptionTimeout.Value;
         s.PostProcessingTimeoutSeconds = (double)_postTimeout.Value;
         s.ContextRequestTimeoutSeconds = (double)_contextTimeout.Value;

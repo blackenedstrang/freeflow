@@ -7,13 +7,15 @@ on:
       - main
     paths:
       - "windows/**"
-      - ".github/workflows/windows.yml"
+      - ".github/workflows/windows*.yml"
+      - ".github/scripts/windows-*.sh"
   push:
     branches:
       - main
     paths:
       - "windows/**"
-      - ".github/workflows/windows.yml"
+      - ".github/workflows/windows*.yml"
+      - ".github/scripts/windows-*.sh"
   workflow_dispatch:
 
 permissions:
@@ -87,6 +89,11 @@ jobs:
       - name: Run end-to-end test
         timeout-minutes: 10
         run: out/e2e/FreeFlow.E2E.exe out/win-x64/FreeFlow.exe e2e-artifacts
+
+      - name: Run update test
+        timeout-minutes: 15
+        shell: bash
+        run: .github/scripts/windows-update-test.sh e2e-artifacts
 
       - name: Upload end-to-end screenshots
         if: always()

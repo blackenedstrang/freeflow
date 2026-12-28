@@ -1,4 +1,4 @@
-using System.Reflection;
+using FreeFlow.Core.Updates;
 using FreeFlow.Windows.Platform;
 
 namespace FreeFlow.Windows.UI;
@@ -17,14 +17,22 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _microphoneMenu = new("Microphone");
     private readonly ToolStripMenuItem _launchAtLoginItem = new("Launch at Login");
     private SettingsForm? _settingsForm;
+    private readonly ToolStripMenuItem _updateItem = new() { Visible = false };
+    private readonly UpdateService _updates;
     private ApiSetupForm? _setupForm;
+    private UpdateForm? _updateForm;
+    private bool _balloonIsUpdate;
 
-    public TrayApplicationContext(AppController controller)
+    /// <param name="updateFailed">True when the last update did not work and the previous version was restored.</param>
+    public TrayApplicationContext(AppController controller, bool updateFailed = false)
     {
         _controller = controller;
-        var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "";
+        _updates = new UpdateService(controller);
         var menu = new ContextMenuStrip();
-        menu.Items.Add(new ToolStripMenuItem($"FreeFlow v{version}") { Enabled = false });
+        menu.Items.Add(new ToolStripMenuItem($"FreeFlow v{BuildInfo.Version}") { Enabled = false });
+        _updateItem.Font = new System.Drawing.Font(menu.Font, System.Drawing.FontStyle.Bold);
+        _updateItem.Click += (_, _) => ShowUpdate();
+        menu.Items.Add(_updateItem);
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         _recordItem.Click += (_, _) => _controller.ToggleRecording();
@@ -40,7 +48,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(_launchAtLoginItem);
         menu.Items.Add("Re-run Setup…", null, (_, _) => ShowSetup());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings(0));
-        menu.Items.Add("Check for Updates…", null, (_, _) => FormLayout.OpenUrl(ReleasesUrl));
+        menu.Items.Add("Check for Updates…", null, async (_, _) => await CheckForUpdatesAsync());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit FreeFlow", null, (_, _) => ExitThread());
         menu.Opening += (_, _) => RefreshMenu();
@@ -50,6 +58,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (e.Button == MouseButtons.Left) ShowSettings(0);
         };
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            if (_balloonIsUpdate) ShowUpdate();
+        };
+        _updates.Changed += RefreshUpdateItem;
+        _updates.UpdateFound += OnUpdateFound;
+        _updates.RestartRequired += ExitThread;
+        if (updateFailed) Balloon(8000, "The update could not be installed, so the previous version was restored. Nothing was lost.", ToolTipIcon.Warning);
         _controller.StateChanged += RefreshState;
         RefreshState();
         RefreshMenu();
@@ -106,14 +122,71 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
         {
-            _tray.ShowBalloonTip(4000, "FreeFlow", "Could not change the startup setting.", ToolTipIcon.Warning);
+            Balloon(4000, "Could not change the startup setting.", ToolTipIcon.Warning);
         }
     }
 
     private void AddClipboardWord()
     {
         var added = _controller.AddClipboardToVocabulary();
-        _tray.ShowBalloonTip(3000, "FreeFlow", added is null ? "Copy a word first, then choose this again." : "Added to vocabulary: " + added, ToolTipIcon.Info);
+        Balloon(3000, added is null ? "Copy a word first, then choose this again." : "Added to vocabulary: " + added, ToolTipIcon.Info);
+    }
+
+    private void Balloon(int milliseconds, string text, ToolTipIcon icon, bool isUpdate = false)
+    {
+        _balloonIsUpdate = isUpdate;
+        _tray.ShowBalloonTip(milliseconds, "FreeFlow", text, icon);
+    }
+
+    private void RefreshUpdateItem()
+    {
+        _updateItem.Visible = _updates.Available is not null;
+        if (_updates.Available is { } update) _updateItem.Text = $"Update to {update.Version}…";
+    }
+
+    private void OnUpdateFound(AvailableUpdate update)
+    {
+        if (_updateForm is { IsDisposed: false }) return;
+        // The end-to-end test can't click a tray balloon, so it gets the window directly.
+        if (TestMode.IsEnabled) ShowUpdate();
+        else Balloon(10000, $"FreeFlow {update.Version} is available. Click here to see what's new and install it.", ToolTipIcon.Info, isUpdate: true);
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (!BuildInfo.CanUpdate)
+        {
+            // Development builds have no update key: show the releases instead.
+            FormLayout.OpenUrl(ReleasesUrl);
+            return;
+        }
+
+        try
+        {
+            if (await _updates.CheckAsync().ConfigureAwait(true) is not null) ShowUpdate();
+            else MessageBox.Show($"You have the latest version ({BuildInfo.Version}).", "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (UpdateException ex)
+        {
+            MessageBox.Show(ex.Message, "FreeFlow", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        catch (OperationCanceledException)
+        {
+            // Quitting.
+        }
+    }
+
+    private void ShowUpdate()
+    {
+        if (_updateForm is not { IsDisposed: false })
+        {
+            if (_updates.Available is not { } update) return;
+            _updateForm = new UpdateForm(_updates, update);
+            _updateForm.FormClosed += (_, _) => _updateForm = null;
+            _updateForm.Show();
+        }
+
+        _updateForm.Activate();
     }
 
     private void ShowSetup()
@@ -149,6 +222,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _controller.StateChanged -= RefreshState;
         _settingsForm?.Close();
         _setupForm?.Close();
+        _updateForm?.Close();
+        _updates.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         base.ExitThreadCore();

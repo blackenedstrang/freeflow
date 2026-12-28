@@ -130,6 +130,7 @@ internal sealed class AppController : IDisposable
     public string? ErrorMessage { get; private set; }
     public string LastTranscript { get; private set; } = "";
     public HotkeyManager Hotkeys => _hotkeys;
+    public bool IsRetryingAny => _retrying.Count != 0;
     public bool IsRetrying(Guid id) => _retrying.Contains(id);
 
     public IReadOnlyList<PipelineHistoryItem> LoadHistory()
@@ -154,6 +155,13 @@ internal sealed class AppController : IDisposable
     }
 
     // MARK: Settings
+
+    /// <summary>Remembers the update version the user chose to skip.</summary>
+    public void SetSkippedUpdateVersion(string version)
+    {
+        _settings.SkippedUpdateVersion = version;
+        _store.SaveSettings(_settings);
+    }
 
     /// <param name="backupKeys">New API keys for backup providers, by provider id; omitted ids keep their stored key.</param>
     public void ApplySettings(AppSettings settings, string apiKey, string transcriptionApiKey, IReadOnlyDictionary<Guid, string>? backupKeys = null)

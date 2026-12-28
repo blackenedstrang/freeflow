@@ -88,7 +88,7 @@ public static class TranscriptProcessor
         string rawTranscript,
         SessionIntent intent,
         DictationContext context,
-        PostProcessingService postProcessing,
+        IPostProcessor postProcessing,
         IReadOnlyList<VoiceMacro> macros,
         string customVocabulary,
         string customSystemPrompt,

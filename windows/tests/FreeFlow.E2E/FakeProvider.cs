@@ -38,6 +38,9 @@ internal sealed class FakeProvider : IDisposable
     public int BadAuth => Volatile.Read(ref _badAuth);
     public int ContextRequests => Volatile.Read(ref _contexts);
 
+    /// <summary>When true, every API call answers HTTP 429 (to exercise backup-provider failover).</summary>
+    public bool RateLimitEverything { get; set; }
+
     private void Serve()
     {
         while (_listener.IsListening)
@@ -78,6 +81,13 @@ internal sealed class FakeProvider : IDisposable
         }
 
         var path = request.Url!.AbsolutePath;
+        if (RateLimitEverything && path != "/v1/models")
+        {
+            context.Response.Headers["retry-after"] = "60";
+            Reply(context, 429, new JsonObject { ["error"] = new JsonObject { ["message"] = "synthetic rate limit" } });
+            return;
+        }
+
         switch (path)
         {
             case "/v1/models":

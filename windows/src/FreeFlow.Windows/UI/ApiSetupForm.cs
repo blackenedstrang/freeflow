@@ -55,7 +55,7 @@ internal sealed class ApiSetupForm : Form
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 48, Padding = new Padding(8) };
         _save = new Button { Text = "Validate && Save", AutoSize = true };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        _status = new Label { AutoSize = true, Margin = new Padding(3, 9, 12, 3) };
+        _status = new Label { AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(3, 9, 12, 3) };
         buttons.Controls.AddRange([_save, cancel, _status]);
         _save.Click += async (_, _) => await SaveAsync();
         Controls.Add(grid);
@@ -102,6 +102,19 @@ internal sealed class ApiSetupForm : Form
             if (validated is null)
             {
                 _status.Text = "Invalid API key or URL — check and try again.";
+                return;
+            }
+
+            // The main provider must stay a different service from every backup provider.
+            var probe = new AppSettings
+            {
+                ApiBaseUrl = validated.BaseUrl,
+                TranscriptionApiUrl = validated.TranscriptionApiUrl,
+                BackupProviders = _controller.Settings.BackupProviders,
+            };
+            if (ProviderRoster.Validate(probe) is { } conflict)
+            {
+                _status.Text = "Not saved: " + conflict;
                 return;
             }
 

@@ -35,11 +35,12 @@ internal static class Program
         Directory.CreateDirectory(dataDir);
 
         using var provider = new FakeProvider();
+        using var backup = new FakeProvider();
         Process? app = null;
         Process? notepad = null;
         try
         {
-            Seed(dataDir, provider.BaseUrl);
+            Seed(dataDir, provider.BaseUrl, backup.BaseUrl);
             var audioPath = Path.Combine(dataDir, "synthetic.wav");
             File.WriteAllBytes(audioPath, SyntheticTone(seconds: 3));
             Clipboard.SetText(ClipboardSentinel);
@@ -72,6 +73,7 @@ internal static class Program
             Check(provider.Chats >= 1, $"Cleanup request sent (got {provider.Chats})");
             Check(provider.ContextRequests >= 1, $"Context request sent (got {provider.ContextRequests})");
             Check(provider.BadAuth == 0, $"Every request used the stored API key (bad auth: {provider.BadAuth})");
+            Check(backup.Transcriptions == 0 && backup.Chats == 0, "Backup provider not used while the main provider works");
 
             var restored = WaitUntil(TimeSpan.FromSeconds(4), () => SafeClipboardText() == ClipboardSentinel);
             Check(restored, $"Clipboard restored after paste (clipboard has: \"{Shorten(SafeClipboardText() ?? "<null>")}\")");
@@ -95,19 +97,34 @@ internal static class Program
             Check(NotepadText(notepadWindow) == textAfterDictation, "Cancelled recording typed nothing into Notepad");
             Screenshot("3-after-cancel");
 
-            // 3) A second instance refuses to start.
+            // 3) Main provider rate limited: the backup provider takes over and the text is still pasted.
+            provider.RateLimitEverything = true;
+            var beforeFailover = NotepadText(notepadWindow);
+            Focus(notepadWindow);
+            Native.Key(Native.VK_RCONTROL, down: true);
+            Thread.Sleep(1800);
+            Native.Key(Native.VK_RCONTROL, down: false);
+            var failedOver = WaitUntil(TimeSpan.FromSeconds(30), () => CountOf(NotepadText(notepadWindow), FakeProvider.CleanedText) > CountOf(beforeFailover, FakeProvider.CleanedText));
+            Screenshot("4-after-failover");
+            Check(failedOver, "Text was pasted while the main provider was rate limited (backup took over)");
+            Check(backup.Transcriptions == 1, $"Backup provider transcribed the audio (got {backup.Transcriptions})");
+            Check(backup.Chats >= 1, $"Backup provider cleaned up the text (got {backup.Chats})");
+            Check(backup.BadAuth == 0, "Backup provider received its own stored API key");
+            provider.RateLimitEverything = false;
+
+            // 4) A second instance refuses to start.
             using (var second = StartFreeFlow(exe, dataDir, audioPath))
             {
                 Thread.Sleep(3000);
                 var dialog = !second.HasExited && VisibleWindowTitles(second.Id).Contains("FreeFlow");
-                Screenshot("4-second-instance");
+                Screenshot("5-second-instance");
                 Check(dialog, "Second instance shows the 'already running' message");
                 if (!second.HasExited) second.Kill();
             }
 
             Check(!app.HasExited, "First instance still running after the second was rejected");
 
-            // 4) Storage: secrets and history are encrypted at rest.
+            // 5) Storage: secrets and history are encrypted at rest.
             var settingsJson = File.ReadAllText(Path.Combine(dataDir, "settings.json"));
             Check(!settingsJson.Contains(FakeProvider.ApiKey, StringComparison.Ordinal), "settings.json contains no API key");
             var historyPath = Path.Combine(dataDir, "history.dat");
@@ -188,18 +205,35 @@ internal static class Program
 
     // ---- Setup ----
 
-    private static void Seed(string dataDir, string baseUrl)
+    private static void Seed(string dataDir, string baseUrl, string backupBaseUrl)
     {
         var store = new SettingsStore(dataDir, new DpapiForFreeFlow());
+        var backup = new BackupProvider
+        {
+            Name = "Synthetic backup",
+            TranscriptionBaseUrl = backupBaseUrl,
+            TranscriptionModel = "synthetic-stt",
+            ChatBaseUrl = backupBaseUrl,
+            ChatModel = "synthetic-chat",
+        };
         var settings = new AppSettings
         {
             HasCompletedSetup = true,
             ApiBaseUrl = baseUrl,
             ContextCaptureEnabled = true,
             AlertSoundsEnabled = false,
+            BackupProviders = [backup],
         };
         store.SaveSettings(settings);
         store.SetSecret(SecretKeys.ApiKey, FakeProvider.ApiKey);
+        store.SetSecret(SecretKeys.BackupProviderKey(backup.Id), FakeProvider.ApiKey);
+    }
+
+    private static int CountOf(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal)) count++;
+        return count;
     }
 
     /// <summary>3 s of a quiet 220 Hz tone: not silence and long enough to pass the minimum duration.</summary>

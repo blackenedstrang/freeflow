@@ -10,6 +10,28 @@ public sealed class VoiceMacro
 }
 
 /// <summary>
+/// A backup provider used when the primary provider is rate limited (HTTP 429). Its API key is a
+/// secret stored under <see cref="SecretKeys.BackupProviderKey"/>, never in settings.json.
+/// </summary>
+public sealed class BackupProvider
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>OpenAI-compatible base URL for audio/transcriptions; empty = not used for transcription.</summary>
+    public string TranscriptionBaseUrl { get; set; } = "";
+    public string TranscriptionModel { get; set; } = "";
+
+    /// <summary>OpenAI-compatible base URL for chat/completions (cleanup, Edit Mode, context); empty = not used for those.</summary>
+    public string ChatBaseUrl { get; set; } = "";
+    public string ChatModel { get; set; } = "";
+
+    public bool HandlesTranscription => TranscriptionBaseUrl.Trim().Length != 0;
+    public bool HandlesChat => ChatBaseUrl.Trim().Length != 0;
+}
+
+/// <summary>
 /// Non-secret user preferences, persisted as JSON. API keys are stored separately and encrypted.
 /// Defaults mirror the macOS app's UserDefaults defaults.
 /// </summary>
@@ -78,6 +100,9 @@ public sealed class AppSettings
     public bool AlertSoundsEnabled { get; set; } = true;
     public double SoundVolume { get; set; } = 1.0;
     public List<VoiceMacro> VoiceMacros { get; set; } = [];
+
+    /// <summary>Tried in order when the primary provider is rate limited. Empty = failover off.</summary>
+    public List<BackupProvider> BackupProviders { get; set; } = [];
     public string SelectedMicrophoneId { get; set; } = "";
     public bool ShowRecordingTimer { get; set; }
 
@@ -120,6 +145,15 @@ public sealed class AppSettings
         if (!double.IsFinite(SoundVolume)) SoundVolume = 1;
         SoundVolume = Math.Clamp(SoundVolume, 0, 1);
         VoiceMacros = (VoiceMacros ?? []).Where(m => m is not null).ToList();
+        BackupProviders = (BackupProviders ?? []).Where(b => b is not null).ToList();
+        foreach (var backup in BackupProviders)
+        {
+            backup.Name = (backup.Name ?? "").Trim();
+            backup.TranscriptionBaseUrl = (backup.TranscriptionBaseUrl ?? "").Trim();
+            backup.TranscriptionModel = (backup.TranscriptionModel ?? "").Trim();
+            backup.ChatBaseUrl = (backup.ChatBaseUrl ?? "").Trim();
+            backup.ChatModel = (backup.ChatModel ?? "").Trim();
+        }
         foreach (var macro in VoiceMacros)
         {
             macro.Command ??= "";
